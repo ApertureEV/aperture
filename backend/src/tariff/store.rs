@@ -58,9 +58,7 @@ const DDL: &[&str] = &[
 ];
 
 pub async fn ensure_schema(app: &AppDb) -> Result<(), sqlx::Error> {
-    for q in DDL {
-        sqlx::query(*q).execute(app.pg()).await?;
-    }
+    crate::db::run_ddl(app.pg(), DDL).await?;
     Ok(())
 }
 

@@ -127,9 +127,7 @@ pub async fn check_not_teslamate(app: &AppDb) -> Result<bool, String> {
 
 /// Copies the legacy schema into Aperture's database once (see the module docs).
 pub async fn migrate(tm: &PgPool, app: &AppDb) -> Result<Outcome, sqlx::Error> {
-    for q in super::APP_META_DDL {
-        sqlx::query(*q).execute(app.pg()).await?;
-    }
+    crate::db::run_ddl(app.pg(), super::APP_META_DDL).await?;
     if read_marker(app).await?.is_some() {
         return Ok(Outcome::AlreadyDone);
     }

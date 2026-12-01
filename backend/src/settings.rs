@@ -20,9 +20,7 @@ const DDL: &[&str] =
     &["CREATE SCHEMA IF NOT EXISTS aperture", "CREATE TABLE IF NOT EXISTS aperture.settings (key text PRIMARY KEY, value jsonb NOT NULL)"];
 
 async fn ddl(pool: &PgPool) -> Result<(), sqlx::Error> {
-    for q in DDL {
-        sqlx::query(*q).execute(pool).await?;
-    }
+    crate::db::run_ddl(pool, DDL).await?;
     Ok(())
 }
 

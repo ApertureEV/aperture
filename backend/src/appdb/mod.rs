@@ -153,9 +153,7 @@ pub const COMMAND_LOG_DDL: &[&str] = &[
 /// Every `aperture.*` table definition Aperture uses in `teslamate` mode, in dependency
 /// order (the data migration creates them all before copying).
 pub async fn ensure_all_tables(app: &AppDb) -> Result<(), sqlx::Error> {
-    for q in APP_META_DDL {
-        sqlx::query(*q).execute(app.pg()).await?;
-    }
+    crate::db::run_ddl(app.pg(), APP_META_DDL).await?;
     crate::settings::ensure_schema(app).await?;
     crate::tariff::store::ensure_schema(app).await?;
     crate::dcfc::store::ensure_schema(app).await?;
@@ -163,8 +161,6 @@ pub async fn ensure_all_tables(app: &AppDb) -> Result<(), sqlx::Error> {
     crate::fuel::store::ensure_schema(app).await?;
     crate::vehicle::nhtsa::ensure_schema(app).await?;
     crate::ai::store::ensure_schema(app).await?;
-    for q in COMMAND_LOG_DDL {
-        sqlx::query(*q).execute(app.pg()).await?;
-    }
+    crate::db::run_ddl(app.pg(), COMMAND_LOG_DDL).await?;
     Ok(())
 }
