@@ -14,7 +14,7 @@ describe('Settings information architecture', () => {
         expect(root).toContain(s.replaces)
       } else expect(root).toContain(s.id)
     }
-    expect(root).toEqual(['account', 'general', 'vehicle', 'charging', 'places', 'ion', 'notifications', 'privacy', 'remote', 'source', 'tesla', 'about'])
+    expect(root).toEqual(['account', 'general', 'vehicle', 'connectivity', 'charging', 'places', 'ion', 'notifications', 'privacy', 'remote', 'source', 'tesla', 'about'])
   })
 
   it('keeps every migrated setting reachable, with unique ids', () => {

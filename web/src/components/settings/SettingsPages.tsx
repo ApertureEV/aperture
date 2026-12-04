@@ -19,6 +19,7 @@ import { canSignOut, signOut, ssoProviderName } from '@/lib/session'
 import { hasAdvanced, hiddenSections, rootGroups, searchSettings, section, sectionPath, trail, type SectionDef, type SectionId } from '@/lib/settingsNav'
 import { blocked as blockedState, BLOCKED_PILL } from '@/lib/ultraSecure'
 import { cn } from '@/lib/utils'
+import { ConnectivitySection } from './ConnectivitySection'
 import { DcfcSection } from './DcfcSection'
 import { FuelSection, TripsSection } from './InsightsSection'
 import { IonSection } from './IonSection'
@@ -279,6 +280,8 @@ function Page({ id, advanced }: { id: SectionId; advanced: boolean }) {
       return advanced ? <GeneralAdvanced /> : <GeneralPage />
     case 'vehicle':
       return <VehicleSection part={part} />
+    case 'connectivity':
+      return <ConnectivitySection />
     case 'charging':
       return <ChargingPage />
     case 'dcfc':
