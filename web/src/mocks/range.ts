@@ -8,7 +8,7 @@ import {
   baseWhKm, climateKw, socBand, verdict, type DcSession, type Endpoints, type LatLon,
 } from '@/lib/range'
 import { deriveStays, isHidden, parkingHeatmap, parkingSpots, stayHoursIn } from '@/lib/parking'
-import { car, charges, drives, geofences, homePlace, liveStateAt } from './data'
+import { car, carById, charges, drives, geofences, homePlace, liveStateAt } from './data'
 
 const latency = () => delay(120 + Math.random() * 200)
 const r1 = (v: number) => Math.round(v * 10) / 10
@@ -18,7 +18,7 @@ function err(status: number, code: string, message: string) {
   return HttpResponse.json({ error: { code, message } }, { status })
 }
 function carGuard(id: string | readonly string[] | undefined) {
-  return Number(id) === car.id ? null : err(404, 'not_found', 'Car not found')
+  return carById(Number(id)) ? null : err(404, 'not_found', 'Car not found')
 }
 
 export const parkingSettings: ParkingSettings = { hidden_geofence_ids: [], min_stay_minutes: 5 }

@@ -14,6 +14,7 @@ import type { SecuritySettings, SecurityPatch,
   AiAuditEntry, AiConversation, AiConversationDetail, AiProposal, AiProposalStatus, AiSettings, AiSettingsInput, McpClient, McpClientCreated,
   AppSettingsPatch, LoginBody, ChargeCostPatch, TeslaSyncInput, McpClientInput, RecalcInput, GeofenceTariffInput, TariffPreviewInput,
   InsightSettingsPatch, ParkingSettingsPatch, VehicleInput, VehicleSettingsPatch,
+  GarageSummary, GarageDriveStats, GarageChargeStats, VehicleProfileInput,
 } from './types'
 
 /** `/api/v1` (under the base path in the Pages demo, where MSW answers it). */
@@ -143,6 +144,12 @@ export const api = {
   updateSecurity: (p: SecurityPatch) => request<SecuritySettings>('/security', { method: 'PUT', body: p }),
   mapConfig: () => request<MapConfig>('/map/config'),
   cars: () => request<Car[]>('/cars'),
+  putCarProfile: (id: number, body: VehicleProfileInput) => request<Car>(`/cars/${id}/profile`, { method: 'PUT', body }),
+  garageSummary: (carIds?: number[]) => request<GarageSummary>('/garage/summary', { query: { car_ids: carIds } }),
+  garageDriveStats: (q: RangeQuery & { bucket?: Bucket; car_ids?: number[] }) =>
+    request<GarageDriveStats>('/garage/drives/stats', { query: { ...q } }),
+  garageChargeStats: (q: RangeQuery & { bucket?: Bucket; car_ids?: number[] }) =>
+    request<GarageChargeStats>('/garage/charges/stats', { query: { ...q } }),
   carState: (id: number) => request<LiveState>(`/cars/${id}/state`),
   carSummary: (id: number) => request<CarSummary>(`/cars/${id}/summary`),
   departure: (id: number) => request<DeparturePlan>(`/cars/${id}/departure`),

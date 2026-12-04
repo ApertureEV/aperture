@@ -12,7 +12,7 @@ import {
 import { co2KgPerL, computeFuelSavings, resolveVehicle } from '@/lib/fuel'
 import { isInternalNotifyUrl } from '@/lib/notify'
 import { withNominal } from '@/lib/vehicle'
-import { car, charges, drivePath, drives, haversineKm, mulberry32, settings as appSettings } from './data'
+import { car, carById, charges, drivePath, drives, haversineKm, mulberry32, settings as appSettings } from './data'
 import { applyFuelSwitches, fuelMock, fuelStatus, mockPriceFor } from './fuel'
 import { MOCK_SPEC } from './vehicle'
 
@@ -29,7 +29,7 @@ function csrf(request: Request) {
   return request.headers.get('X-Aperture') === '1' ? null : err(403, 'csrf', 'Missing X-Aperture header')
 }
 function carGuard(id: string | readonly string[] | undefined) {
-  return Number(id) === car.id ? null : err(404, 'not_found', 'Car not found')
+  return carById(Number(id)) ? null : err(404, 'not_found', 'Car not found')
 }
 async function body<T>(request: Request): Promise<T | null> {
   try {

@@ -38,7 +38,7 @@ function WrappedPage() {
       ) : !r ? (
         <Skeleton className="h-[70vh] rounded-xl" />
       ) : (
-        <Wrapped r={r} units={units} carName={car?.name ?? 'your car'} />
+        <Wrapped r={r} units={units} carName={car?.label ?? 'your car'} />
       )}
     </div>
   )
