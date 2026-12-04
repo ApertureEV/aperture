@@ -53,6 +53,10 @@ export const car: Car = {
   wheel_type: null,
   free_supercharging: false,
   battery_capacity_kwh: 75,
+  source: 'teslamate',
+  nickname: null,
+  note: null,
+  label: 'Demo',
 }
 
 export const settings: Settings = {
