@@ -67,11 +67,9 @@ fn select_sql(rk: RangeKind) -> String {
          d.power_max::float8 AS power_max, d.power_min::float8 AS power_min, \
          sp.battery_level::float8 AS start_battery_level, ep.battery_level::float8 AS end_battery_level, \
          d.start_{r}_range_km::float8 AS start_range_km, d.end_{r}_range_km::float8 AS end_range_km, \
-         c.efficiency::float8 AS car_efficiency, \
          d.outside_temp_avg::float8 AS outside_temp_avg, d.inside_temp_avg::float8 AS inside_temp_avg, \
          d.ascent::float8 AS ascent, d.descent::float8 AS descent \
          FROM drives d \
-         JOIN cars c ON c.id = d.car_id \
          LEFT JOIN addresses sa ON sa.id = d.start_address_id \
          LEFT JOIN addresses ea ON ea.id = d.end_address_id \
          LEFT JOIN geofences sg ON sg.id = d.start_geofence_id \
@@ -121,7 +119,8 @@ fn read(row: &PgRow) -> Result<(DriveSummary, NaiveDateTime), sqlx::Error> {
     let start_range: Option<f64> = row.try_get("start_range_km")?;
     let end_range: Option<f64> = row.try_get("end_range_km")?;
     let distance: Option<f64> = row.try_get("distance_km")?;
-    let energy = energy_kwh(start_range, end_range, row.try_get("car_efficiency")?);
+    // Filled by `fill_energy` once the car's kWh/km is known.
+    let energy: Option<f64> = None;
     Ok((
         DriveSummary {
             id: row.try_get("id")?,
@@ -171,6 +170,7 @@ pub async fn list(
         last = Some(encode_cursor(start, d.id));
         items.push(d);
     }
+    fill_energy(pool, &mut items).await?;
     let next_cursor = if rows.len() as i64 > limit { last } else { None };
     Ok(Page { items, next_cursor })
 }
@@ -180,7 +180,9 @@ pub async fn all(pool: &PgPool, rk: RangeKind, f: &DriveFilter) -> Result<Vec<Dr
     push_filter(&mut qb, f);
     qb.push(" ORDER BY d.start_date");
     let rows = qb.build().fetch_all(pool).await?;
-    rows.iter().map(|r| read(r).map(|x| x.0)).collect()
+    let mut items = rows.iter().map(|r| read(r).map(|x| x.0)).collect::<Result<Vec<_>, _>>()?;
+    fill_energy(pool, &mut items).await?;
+    Ok(items)
 }
 
 pub async fn get(pool: &PgPool, rk: RangeKind, id: i64) -> Result<Option<DriveSummary>, sqlx::Error> {
@@ -188,7 +190,29 @@ pub async fn get(pool: &PgPool, rk: RangeKind, id: i64) -> Result<Option<DriveSu
     let mut qb = QueryBuilder::new(select_sql(rk));
     push_filter(&mut qb, &f);
     let row = qb.build().fetch_optional(pool).await?;
-    row.map(|r| read(&r).map(|x| x.0)).transpose()
+    let Some(mut d) = row.map(|r| read(&r).map(|x| x.0)).transpose()? else {
+        return Ok(None);
+    };
+    fill_energy(pool, std::slice::from_mut(&mut d)).await?;
+    Ok(Some(d))
+}
+
+/// Sets `energy_kwh` (range lost × the car's kWh/km) and `efficiency_wh_km` on each drive.
+async fn fill_energy(pool: &PgPool, drives: &mut [DriveSummary]) -> Result<(), sqlx::Error> {
+    let mut per_car: BTreeMap<i64, Option<f64>> = BTreeMap::new();
+    for d in drives.iter_mut() {
+        let eff = match per_car.get(&d.car_id) {
+            Some(e) => *e,
+            None => {
+                let e = super::cars::efficiency(pool, d.car_id).await?;
+                per_car.insert(d.car_id, e);
+                e
+            }
+        };
+        d.energy_kwh = energy_kwh(d.start_range_km, d.end_range_km, eff);
+        d.efficiency_wh_km = efficiency_wh_km(d.energy_kwh, d.distance_km);
+    }
+    Ok(())
 }
 
 pub async fn last(pool: &PgPool, rk: RangeKind, car_id: i64) -> Result<Option<DriveSummary>, sqlx::Error> {
