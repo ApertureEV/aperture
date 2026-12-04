@@ -1512,3 +1512,12 @@ export interface FsdDrive {
   pct: number | null
 }
 export type FsdSummary = Schemas['FsdSummary']
+
+// Drivers (groundwork for clock-in/out; no UI yet)
+export type Driver = Schemas['Driver']
+export type DriverInput = Schemas['DriverInput']
+export type DriverAssignment = Schemas['DriverAssignment']
+export type CarDriver = Schemas['CarDriver']
+export type ClockInInput = Schemas['ClockInInput']
+export type ClockOutInput = Schemas['ClockOutInput']
+export type AssignmentInput = Schemas['AssignmentInput']
