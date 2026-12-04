@@ -11,7 +11,7 @@
 //! The config comes from `APERTURE_TMAPI_*` (env wins) or from Settings, and can change at run
 //! time; the background tasks read it on every run. Every request goes through the egress guard
 //! ([`client`]); the token is only ever sent in the `Authorization` header and never logged or
-//! returned (`token_last4` only).
+//! returned (not even `token_last4`, #54).
 
 pub mod client;
 pub mod convert;
@@ -353,7 +353,7 @@ pub async fn status(st: &AppState) -> MirrorStatus {
             TmapiAuth::Basic => MirrorAuth::Basic,
             TmapiAuth::Bearer => MirrorAuth::Bearer,
         }),
-        token_last4: cfg.map(|c| c.token.last4()),
+        token_last4: None, // never part of a secret (#54); kept for compatibility
         reachable: s.reachable,
         blocked_reason,
         syncing: m.is_running(),

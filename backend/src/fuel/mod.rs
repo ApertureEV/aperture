@@ -651,7 +651,7 @@ pub async fn status(st: &crate::AppState, car_id: Option<i64>) -> FuelStatus {
             key: KeyView {
                 configured: key.is_some(),
                 source: key.as_ref().map(|k| k.1),
-                last4: key.as_ref().map(|k| k.0.last4()),
+                last4: None,
                 writable,
                 state_dir: st.cfg.state_dir.display().to_string(),
             },

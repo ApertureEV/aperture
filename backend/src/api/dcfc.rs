@@ -61,7 +61,7 @@ async fn view(st: &AppState) -> DcfcView {
         key: KeyView {
             configured: key.is_some(),
             source: key.as_ref().map(|k| k.1),
-            last4: key.as_ref().map(|k| k.0.last4()),
+            last4: None,
             writable,
             state_dir: st.cfg.state_dir.display().to_string(),
         },
@@ -91,7 +91,7 @@ fn not_writable(st: &AppState) -> AppError {
     path = "/api/v1/integrations/dcfc",
     tag = "dcfc",
     request_body = DcfcSettingsPatch,
-    responses((status = 200, description = "Settings", body = DcfcView), (status = 409, description = "`key_set_via_env` or `state_not_writable`", body = crate::error::ErrorBody))
+    responses((status = 200, description = "Settings", body = DcfcView), (status = 409, description = "`env_only`, `key_set_via_env` or `state_not_writable`", body = crate::error::ErrorBody))
 )]
 pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<DcfcSettingsPatch>) -> ApiResult<Json<DcfcView>> {
     let clear = p.clear_key == Some(true);
@@ -101,6 +101,7 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<DcfcSe
     let mut s = DcfcSettings::load(&st.kv).await;
     let had_key = dcfc::resolve_key(&st.cfg, &st.secrets).is_some();
     if p.api_key.is_some() || clear {
+        crate::secrets_file::ensure_ui_secrets(&st.cfg, DCFC_API_KEY)?;
         if st.cfg.dcfc_api_key.is_some() {
             return Err(AppError::new(
                 StatusCode::CONFLICT,

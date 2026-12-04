@@ -11,8 +11,8 @@ import { ErrorState } from '@/components/ui/states'
 import { ApiError } from '@/api/client'
 import { EGRESS_POLICY_NOTE, visibleNotifyEvents, notifyStatusLine, notifyUrlError, targetLabel, urlPlaceholder } from '@/lib/notify'
 import { maskedKey } from '@/lib/dcfc'
-import { LoadingRows, SettingsGroup, SettingsRow, shows, type Part } from './ios'
-import { isExternal, saveErrorMessage } from '@/lib/secrets'
+import { KeyStatus, LoadingRows, SettingsGroup, SettingsRow, shows, useUiSecrets, type Part } from './ios'
+import { envOnlyHint, isExternal, saveErrorMessage } from '@/lib/secrets'
 
 /** Write-only secret field: shows a masked chip once saved, an input while editing. */
 function SecretField({
@@ -106,6 +106,7 @@ export function NotificationsSection({ part = 'all' }: { part?: Part }) {
   const update = useUpdateNotifications()
   const test = useTestNotifications()
   const carControl = useCarControl().enabled
+  const uiSecrets = useUiSecrets()
   const [pct, setPct] = useState<string | null>(null)
   const s = q.data
   const urlReadOnly = isExternal(s?.target.source) || (s ? !s.target.writable : false)
@@ -152,11 +153,18 @@ export function NotificationsSection({ part = 'all' }: { part?: Part }) {
               sid="notifications.url"
               label={s.provider === 'ntfy' ? 'Topic URL' : 'Webhook URL'}
               hint={
-                s.target.configured
-                  ? targetLabel(s.target)
-                  : 'Send to a service on your Docker network, like http://ntfy/aperture. Stored encrypted on the server, never shown again.'
+                !uiSecrets
+                  ? s.target.configured
+                    ? envOnlyHint('APERTURE_NOTIFY_URL', s.target)
+                    : `A service on your Docker network, like http://ntfy/aperture. ${envOnlyHint('APERTURE_NOTIFY_URL')}`
+                  : s.target.configured
+                    ? targetLabel(s.target)
+                    : 'Send to a service on your Docker network, like http://ntfy/aperture. Stored encrypted on the server, never shown again.'
               }
             >
+              {!uiSecrets ? (
+                <KeyStatus configured={s.target.configured} source={s.target.source} />
+              ) : (
               <SecretField
                 configured={s.target.configured}
                 readOnly={urlReadOnly}
@@ -174,13 +182,14 @@ export function NotificationsSection({ part = 'all' }: { part?: Part }) {
                 onSave={(url, done) => update.mutate({ url }, { onSuccess: done })}
                 onClear={() => update.mutate({ clear_url: true })}
               />
+              )}
               {update.error instanceof ApiError && update.error.code === 'egress_blocked' ? (
                 <div className="mt-1 max-w-[340px] text-xs text-danger" role="alert">
                   {update.error.message}
                 </div>
               ) : null}
-              <div className="mt-1.5 max-w-[340px] text-xs text-subtle">{EGRESS_POLICY_NOTE}</div>
-              {!s.target.writable && !isExternal(s.target.source) ? (
+              {uiSecrets ? <div className="mt-1.5 max-w-[340px] text-xs text-subtle">{EGRESS_POLICY_NOTE}</div> : null}
+              {uiSecrets && !s.target.writable && !isExternal(s.target.source) ? (
                 <div className="mt-1 max-w-[340px] text-xs text-warn">Mount a volume at {s.target.state_dir} to save it here, or set APERTURE_NOTIFY_URL.</div>
               ) : null}
             </SettingsRow>
@@ -202,7 +211,18 @@ export function NotificationsSection({ part = 'all' }: { part?: Part }) {
             </SettingsRow>
             </> : null}
             {adv ? <>
-            <SettingsRow sid="notifications.token" label="Access token" hint="Optional. Sent as a Bearer token (ntfy access token or webhook secret)">
+            <SettingsRow
+              sid="notifications.token"
+              label="Access token"
+              hint={
+                uiSecrets
+                  ? 'Optional. Sent as a Bearer token (ntfy access token or webhook secret)'
+                  : `Optional Bearer token (ntfy access token or webhook secret). ${envOnlyHint('APERTURE_NOTIFY_TOKEN', s.token)}`
+              }
+            >
+              {!uiSecrets ? (
+                <KeyStatus configured={s.token.configured} source={s.token.source} />
+              ) : (
               <SecretField
                 configured={s.token.configured}
                 readOnly={tokenReadOnly}
@@ -219,6 +239,7 @@ export function NotificationsSection({ part = 'all' }: { part?: Part }) {
                 onSave={(token, done) => update.mutate({ token }, { onSuccess: done })}
                 onClear={() => update.mutate({ clear_token: true })}
               />
+              )}
             </SettingsRow>
             {visibleNotifyEvents(carControl).map((e, i) => (
               <SettingsRow key={e.key} sid={i === 0 ? 'notifications.events' : undefined} label={e.label} hint={e.hint}>

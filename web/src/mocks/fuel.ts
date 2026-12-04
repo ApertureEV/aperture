@@ -21,7 +21,7 @@ export function applyFuelSwitches(s: InsightSettings) {
   if (model) car.model = model
   if (param('mockFuel', 'aperture.mockFuel') === 'eia' && !fuelMock.presetApplied) {
     fuelMock.presetApplied = true
-    fuelMock.key = { configured: true, source: 'settings', last4: 'xxxx', writable: true, state_dir: '/data/state' }
+    fuelMock.key = { configured: true, source: 'env', last4: null, writable: true, state_dir: '/data/state' }
     s.eia_enabled = true
     s.fuel_price_source = 'eia'
   }

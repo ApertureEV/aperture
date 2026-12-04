@@ -142,20 +142,30 @@ services:
       APERTURE_EGRESS_PROXY: http://aperture-egress:3128
       APERTURE_ALLOWED_USERS: ${APERTURE_ALLOWED_USERS:-}   # your sign-in email(s), comma separated
       APERTURE_ULTRA_SECURE: ${APERTURE_ULTRA_SECURE:-}     # "on": no internet, no car control, locked
-      # Optional: keys set here are read-only in Settings. Keys entered in Settings go to
-      # ./state/secrets.age (age-encrypted with the master key below, mode 0600) instead.
-      # Prefer <VAR>_FILE (e.g. APERTURE_DCFC_API_KEY_FILE=/run/secrets/<name>) over plain values:
-      # see docs/SECRETS.md.
+      APERTURE_INTERNET_ACCESS: ${APERTURE_INTERNET_ACCESS:-} # "off": no internet only, locked
+      # API keys come from here; Settings shows only whether each one is configured. Prefer <VAR>_FILE
+      # (e.g. APERTURE_DCFC_API_KEY_FILE=/run/secrets/<name>) over plain values: see docs/SECRETS.md.
       APERTURE_DCFC_API_KEY: ${APERTURE_DCFC_API_KEY:-}
+      APERTURE_EIA_API_KEY: ${APERTURE_EIA_API_KEY:-}
+      APERTURE_ANTHROPIC_API_KEY: ${APERTURE_ANTHROPIC_API_KEY:-}
+      APERTURE_OPENAI_API_KEY: ${APERTURE_OPENAI_API_KEY:-}
+      APERTURE_GEMINI_API_KEY: ${APERTURE_GEMINI_API_KEY:-}
+      APERTURE_NOTIFY_URL: ${APERTURE_NOTIFY_URL:-}
+      APERTURE_NOTIFY_TOKEN: ${APERTURE_NOTIFY_TOKEN:-}
+      APERTURE_TESLEMETRY_TOKEN: ${APERTURE_TESLEMETRY_TOKEN:-}
+      APERTURE_MYTESLAMATE_TOKEN: ${APERTURE_MYTESLAMATE_TOKEN:-}
+      APERTURE_TESLA_REFRESH_TOKEN: ${APERTURE_TESLA_REFRESH_TOKEN:-}
+      # Opt-in: save API keys in Settings (to ./state/secrets.age, encrypted) and change Privacy & Security there.
+      APERTURE_ALLOW_UI_SECRETS: ${APERTURE_ALLOW_UI_SECRETS:-}
       # Car control (needs the aperture-car-control image AND a teslamateapi on aperture_internal):
       APERTURE_CAR_CONTROL: ${APERTURE_CAR_CONTROL:-}
       TESLAMATEAPI_URL: ${TESLAMATEAPI_URL:-}
       TESLAMATEAPI_TOKEN: ${TESLAMATEAPI_TOKEN:-}
     # Master key for encryption at rest (docs/SECRETS.md), read from /run/secrets/aperture_master_key.
-    # Without it Aperture runs, but keys can't be saved in Settings and Ion history isn't kept.
+    # Without it Aperture runs, but the rotated Tesla refresh token and Ion history aren't kept.
     secrets: [aperture_master_key, aperture_db_password]
     volumes:
-      # Holds secrets.age (keys entered in Settings, encrypted). Keep it out of git; back it up
+      # Holds secrets.age (rotated Tesla token, opt-in Settings keys; encrypted). Keep it out of git; back it up
       # privately and SEPARATELY from secrets/master.key.
       #   mkdir -p state && sudo chown 65532:65532 state
       - ./state:/data/state

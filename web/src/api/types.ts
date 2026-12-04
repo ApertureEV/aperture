@@ -133,6 +133,10 @@ export interface SecuritySettings {
   view_only_locked: boolean
   /** read-only; docs/API.md "Secrets & encryption" */
   encryption: EncryptionStatus
+  /** APERTURE_INTERNET_ACCESS=off: internet access is forced off */
+  internet_locked: boolean
+  /** APERTURE_ALLOW_UI_SECRETS=true: these switches can be changed here; else PUT → 409 env_only (#54) */
+  ui_secrets: boolean
 }
 /** Where a secret comes from: env var, `<VAR>_FILE`, or saved in Settings (secrets.age). */
 export type SecretSource = 'env' | 'file' | 'settings' | null
@@ -173,6 +177,9 @@ export interface Settings {
   car_commands: CarCommandName[]
   /** View-only mode (Settings or APERTURE_VIEW_ONLY): every mutating endpoint answers 403 view_only */
   view_only: boolean
+  /** APERTURE_ALLOW_UI_SECRETS=true: API keys and Privacy & Security can be changed in Settings.
+   *  false (default): they come only from the environment and Settings shows status only (#54). */
+  ui_secrets: boolean
   app: AppSettings
   /** TeslaMate schema check (docs/API.md "TeslaMate schema check") */
   teslamate_schema: Schemas['SchemaReport']

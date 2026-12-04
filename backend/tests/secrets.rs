@@ -99,6 +99,8 @@ fn base_env(state: &Path) -> HashMap<String, String> {
         ("APERTURE_AUTH", "none"),
         ("APERTURE_TILES_DIR", "/nonexistent-aperture-tiles"),
         ("APERTURE_STATE_DIR", &state.display().to_string()),
+        // These tests save keys from Settings: the #54 opt-in (the env-only default is tested below).
+        ("APERTURE_ALLOW_UI_SECRETS", "true"),
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -138,7 +140,7 @@ async fn full_cycle_never_leaks_and_stores_encrypted() {
     assert!(raw.contains("\"source\":\"file\""), "{raw}");
     let mut responses = raw;
 
-    // Save keys from Settings: encrypted in secrets.age, only last4 comes back.
+    // Save keys from Settings (opt-in): encrypted in secrets.age, never returned (not even last4).
     for (uri, body) in [
         ("/api/v1/integrations/dcfc", json!({"api_key": DCFC})),
         ("/api/v1/insights/fuel", json!({"eia_api_key": EIA})),
@@ -229,4 +231,61 @@ async fn wrong_master_key_does_not_load_or_overwrite() {
     let (s, v, _) = call(&app, Method::PUT, "/api/v1/integrations/dcfc", Some(json!({"api_key": "dcfc_test_otherotherother"}))).await;
     assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("encryption_key_mismatch")), "{v}");
     assert_eq!(std::fs::read(state.path().join("secrets.age")).unwrap(), before, "never overwritten under another key");
+}
+
+/// #54: without APERTURE_ALLOW_UI_SECRETS no API writes a key or a Privacy & Security switch; keys
+/// saved by an earlier version keep working read-only; other settings in the same PUTs still save.
+#[tokio::test]
+async fn env_only_by_default() {
+    let _g = LOCK.lock().await;
+    logs();
+    let state = tempfile::tempdir().unwrap();
+    let mut env = base_env(state.path());
+    env.remove("APERTURE_ALLOW_UI_SECRETS");
+    let _k = common::with_master_key(&mut env, state.path());
+    let st = AppState::new(Config::from_lookup(|k| env.get(k).cloned()).unwrap(), None, Arc::new(LiveHub::new()), KvStore::memory_only());
+    assert!(!st.cfg.allow_ui_secrets);
+    // A key saved in Settings by an earlier version.
+    st.secrets.set(aperture::secrets_file::DCFC_API_KEY, Some(DCFC)).unwrap();
+    let before = std::fs::read(state.path().join("secrets.age")).unwrap();
+    let app = build_router(st);
+
+    let (s, v, _) = call(&app, Method::GET, "/api/v1/settings", None).await;
+    assert_eq!((s, &v["ui_secrets"]), (StatusCode::OK, &json!(false)), "{v}");
+    let (_, v, _) = call(&app, Method::GET, "/api/v1/security", None).await;
+    assert_eq!((&v["ui_secrets"], &v["internet_locked"]), (&json!(false), &json!(false)), "{v}");
+    let (_, v, _) = call(&app, Method::GET, "/api/v1/integrations/dcfc", None).await;
+    assert_eq!(
+        (&v["key"]["configured"], &v["key"]["source"], &v["key"]["last4"]),
+        (&json!(true), &json!("settings"), &Value::Null),
+        "the earlier key still works, its last4 is not shown: {v}"
+    );
+
+    let mut responses = String::new();
+    for (uri, body, var) in [
+        ("/api/v1/integrations/dcfc", json!({"api_key": "dcfc_test_otherotherother"}), "APERTURE_DCFC_API_KEY"),
+        ("/api/v1/integrations/dcfc", json!({"clear_key": true}), "APERTURE_DCFC_API_KEY"),
+        ("/api/v1/insights/fuel", json!({"eia_api_key": EIA}), "APERTURE_EIA_API_KEY"),
+        ("/api/v1/integrations/notifications", json!({"url": NOTIFY_TOPIC}), "APERTURE_NOTIFY_URL"),
+        ("/api/v1/integrations/notifications", json!({"enabled": true, "token": NOTIFY_TOKEN}), "APERTURE_NOTIFY_TOKEN"),
+        ("/api/v1/ai/settings", json!({"api_key": OPENAI}), "APERTURE_ANTHROPIC_API_KEY"),
+        ("/api/v1/integrations/tesla", json!({"provider": "teslemetry", "token": TESLEMETRY}), "APERTURE_TESLEMETRY_TOKEN"),
+        ("/api/v1/security", json!({"ultra_secure": true}), "APERTURE_ULTRA_SECURE"),
+        ("/api/v1/security", json!({"internet_access": false}), "APERTURE_INTERNET_ACCESS"),
+    ] {
+        let (s, v, raw) = call(&app, Method::PUT, uri, Some(body)).await;
+        assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("env_only")), "{uri}: {v}");
+        assert!(v["error"]["message"].as_str().unwrap().contains(var), "{uri}: names {var}: {v}");
+        responses.push_str(&raw);
+    }
+    assert_clean("env_only responses", &responses, &["otherother"]);
+    assert_eq!(std::fs::read(state.path().join("secrets.age")).unwrap(), before, "secrets.age untouched");
+    let (_, v, _) = call(&app, Method::GET, "/api/v1/integrations/notifications", None).await;
+    assert_eq!(v["enabled"], json!(false), "a refused PUT changes nothing: {v}");
+    let (_, v, _) = call(&app, Method::GET, "/api/v1/security", None).await;
+    assert_eq!((&v["ultra_secure"], &v["internet_access"]), (&json!(false), &json!(true)), "{v}");
+
+    // Settings without a secret field still save.
+    let (s, v, _) = call(&app, Method::PUT, "/api/v1/integrations/dcfc", Some(json!({"enabled": false, "mode": "suggest"}))).await;
+    assert_eq!((s, &v["enabled"], &v["key"]["configured"]), (StatusCode::OK, &json!(false), &json!(true)), "{v}");
 }

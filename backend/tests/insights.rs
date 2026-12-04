@@ -43,6 +43,8 @@ async fn app_with(pool: Option<PgPool>, state_dir: &str) -> Router {
         ("APERTURE_AUTH", "none"),
         ("APERTURE_TILES_DIR", "/nonexistent-aperture-tiles"),
         ("APERTURE_STATE_DIR", state_dir),
+        // These tests save the notification URL/token from Settings: the #54 opt-in.
+        ("APERTURE_ALLOW_UI_SECRETS", "true"),
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -264,7 +266,7 @@ async fn notification_settings_never_leak_the_target() {
     assert!(!text.contains("hidden-topic-name") && !text.contains("tk_xxxxxxxxxxxx"), "{text}");
     assert_eq!(v["target"]["host"], "10.0.0.7:8080");
     assert_eq!(v["target"]["source"], "settings");
-    assert_eq!(v["token"]["last4"], "xxxx");
+    assert!(v["token"]["last4"].is_null(), "last4 is never returned (#54)");
     assert_eq!(v["enabled"], true, "saving the first URL enables notifications");
     assert_eq!(v["events"]["sentry_triggered"], false);
     let file = common::read_secrets(dir.path());
