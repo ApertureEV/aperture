@@ -3,6 +3,7 @@ import { useCars, useSettings, useUpdateSettings } from '@/api/queries'
 import type { AppSettings, Car } from '@/api/types'
 import { DEFAULT_UNITS, unitsFromSettings, type Units } from '@/lib/units'
 import { storageGet, storageSet } from '@/lib/utils'
+import { GARAGE_KEY, normalizeGarage, parseGarage, serializeGarage } from '@/lib/garage'
 
 type Theme = AppSettings['theme']
 
@@ -12,6 +13,9 @@ interface AppCtx {
   car: Car | undefined
   carId: number | undefined
   setCarId: (id: number) => void
+  /** cars the garage ("All vehicles") covers; null = all cars. Never empty. */
+  garageCarIds: number[] | null
+  setGarageCarIds: (ids: number[] | null) => void
   theme: Theme
   resolvedTheme: 'dark' | 'light'
   setTheme: (t: Theme) => void
@@ -38,6 +42,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const v = Number(storageGet(CAR_KEY))
     return Number.isFinite(v) && v > 0 ? v : undefined
   })
+  const [storedGarage, setStoredGarage] = useState<number[] | null>(() => parseGarage(storageGet(GARAGE_KEY)))
   const [localTheme, setLocalTheme] = useState<Theme | null>(() => (storageGet(THEME_KEY) as Theme | null) ?? null)
   const [sysDark, setSysDark] = useState(systemDark)
 
@@ -82,6 +87,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     storageSet(CAR_KEY, String(id))
   }, [])
 
+  const validIds = useMemo(() => list.map((c) => c.id), [list])
+  // Ids of cars that no longer exist are ignored (until the car list has loaded: keep it as stored).
+  const garageCarIds = useMemo(() => (validIds.length ? normalizeGarage(storedGarage, validIds) : storedGarage), [storedGarage, validIds])
+  const setGarageCarIds = useCallback(
+    (ids: number[] | null) => {
+      const next = normalizeGarage(ids, validIds)
+      setStoredGarage(next)
+      storageSet(GARAGE_KEY, serializeGarage(next))
+    },
+    [validIds],
+  )
+
   const value = useMemo<AppCtx>(
     () => ({
       units: settings.data ? unitsFromSettings(settings.data) : DEFAULT_UNITS,
@@ -89,11 +106,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       car,
       carId: car?.id,
       setCarId,
+      garageCarIds,
+      setGarageCarIds,
       theme,
       resolvedTheme,
       setTheme,
     }),
-    [settings.data, list, car, setCarId, theme, resolvedTheme, setTheme],
+    [settings.data, list, car, setCarId, garageCarIds, setGarageCarIds, theme, resolvedTheme, setTheme],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

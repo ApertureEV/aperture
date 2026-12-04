@@ -6,7 +6,7 @@ import type {
   AppSettings, Bucket, CarCommandName, DataSource, MirrorConfigInput, MirrorProvider, MirrorStatus, CommandParams, DcfcSettingsInput, DeparturePlanInput, FuelInput, GeofenceInput, SmartChargePatch, HeatMetric, InsightSettings,
   GeofenceSync, NetworkKey, NotificationSettingsInput, SecurityPatch, TeslaFleetSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings, ParkingSettings, RangeRequestQuery,
 } from './types'
-import type { AiProposal, AiSettingsInput } from './types'
+import type { AiProposal, AiSettingsInput, VehicleProfileInput } from './types'
 
 export const qk = {
   health: ['health'] as const,
@@ -27,6 +27,9 @@ export const qk = {
   chargingNetworks: (id: number, q: object) => ['car', id, 'charge-networks', q] as const,
   networkCurve: (id: number, key: string, q: object) => ['car', id, 'charge-networks', key, 'curve', q] as const,
   charge: (id: number) => ['charge', id] as const,
+  garageSummary: (ids: number[] | null) => ['garage', 'summary', ids ?? 'all'] as const,
+  garageDriveStats: (ids: number[] | null, q: object) => ['garage', 'drive-stats', ids ?? 'all', q] as const,
+  garageChargeStats: (ids: number[] | null, q: object) => ['garage', 'charge-stats', ids ?? 'all', q] as const,
   geofences: ['geofences'] as const,
   priceSuggestion: (id: number) => ['charge', id, 'price-suggestion'] as const,
   dcfc: ['dcfc'] as const,
@@ -93,6 +96,26 @@ export function useUpdateSecurity() {
 }
 export const useMapConfig = () => useQuery({ queryKey: qk.mapConfig, queryFn: api.mapConfig, staleTime: Infinity })
 export const useCars = () => useQuery({ queryKey: qk.cars, queryFn: api.cars, staleTime: 5 * 60_000 })
+
+/** Nickname + note of one car (Aperture-owned); refreshes the cars list and the garage. */
+export function useUpdateCarProfile() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, body }: { id: number; body: VehicleProfileInput }) => api.putCarProfile(id, body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.cars })
+      void qc.invalidateQueries({ queryKey: ['garage'] })
+    },
+  })
+}
+
+// Garage: `ids` null = every car (no car_ids param).
+export const useGarageSummary = (ids: number[] | null) =>
+  useQuery({ queryKey: qk.garageSummary(ids), queryFn: () => api.garageSummary(ids ?? undefined), staleTime: 60_000, placeholderData: keepPreviousData })
+export const useGarageDriveStats = (ids: number[] | null, q: RangeQuery & { bucket: Bucket }) =>
+  useQuery({ queryKey: qk.garageDriveStats(ids, q), queryFn: () => api.garageDriveStats({ ...q, car_ids: ids ?? undefined }), placeholderData: keepPreviousData })
+export const useGarageChargeStats = (ids: number[] | null, q: RangeQuery & { bucket: Bucket }) =>
+  useQuery({ queryKey: qk.garageChargeStats(ids, q), queryFn: () => api.garageChargeStats({ ...q, car_ids: ids ?? undefined }), placeholderData: keepPreviousData })
 
 export const useCarState = (id: number | undefined) =>
   useQuery({ queryKey: qk.state(id ?? 0), queryFn: () => api.carState(id!), enabled: id != null, refetchInterval: 60_000 })

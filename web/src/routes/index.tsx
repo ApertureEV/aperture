@@ -57,7 +57,7 @@ function Dashboard() {
         <div className="flex flex-wrap items-end justify-between gap-4" data-reveal>
           <div className="min-w-0">
             <div className="mb-2 text-xs font-semibold uppercase tracking-[0.02em] text-muted">{carSub(car) || 'Your car'}</div>
-            <h1 className="text-[40px] font-semibold leading-[1.08] tracking-[-0.02em] md:text-[48px]">{car?.name ?? s?.display_name ?? 'Car'}</h1>
+            <h1 className="text-[40px] font-semibold leading-[1.08] tracking-[-0.02em] md:text-[48px]">{car?.label ?? s?.display_name ?? 'Car'}</h1>
             <div className="mt-3 flex items-center gap-2.5 text-[15px]">
               {s ? (
                 <Badge tone={STATE_TONE[st] ?? 'neutral'}>
@@ -120,7 +120,7 @@ function Dashboard() {
         <section>
           <SectionTitle eyebrow="Remote" title="Controls." />
           <div data-reveal>
-            <ControlsTile state={s} carId={carId} carName={car?.name ?? s?.display_name ?? undefined} />
+            <ControlsTile state={s} carId={carId} carName={car?.label ?? s?.display_name ?? undefined} />
           </div>
         </section>
       ) : null}

@@ -46,7 +46,7 @@ function ReportPage() {
       ) : !q.data ? (
         <Skeleton className="h-[60vh] rounded-xl" />
       ) : (
-        <Report r={q.data} units={units} carName={car?.name ?? 'Car'} month={month} />
+        <Report r={q.data} units={units} carName={car?.label ?? 'Car'} month={month} />
       )}
     </Reveal>
   )
