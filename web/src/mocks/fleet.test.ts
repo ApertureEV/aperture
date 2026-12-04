@@ -4,18 +4,21 @@ import { setupServer } from 'msw/node'
 import { api } from '@/api/client'
 import { charges } from './data'
 import { makeFleetHandlers } from './fleet'
+import { setMockUiSecrets } from './control'
 
 const ORIGIN = 'http://aperture.test'
 const server = setupServer(...makeFleetHandlers(`${ORIGIN}/api/v1`))
 const realFetch = globalThis.fetch
 
 beforeAll(() => {
+  setMockUiSecrets(true) // these tests save keys: the APERTURE_ALLOW_UI_SECRETS opt-in (#54)
   server.listen({ onUnhandledFrame: 'error' })
   const intercepted = globalThis.fetch
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
     intercepted(typeof input === 'string' && input.startsWith('/') ? `${ORIGIN}${input}` : input, init)) as typeof fetch
 })
 afterAll(() => {
+  setMockUiSecrets(null)
   globalThis.fetch = realFetch
   server.close()
 })
@@ -24,7 +27,7 @@ describe('Tesla Fleet mocks', () => {
   it('starts on Teslemetry with a masked token and applies bills to Supercharger sessions', async () => {
     const s = await api.teslaFleet()
     expect(s.provider).toBe('teslemetry')
-    expect(s.token).toEqual({ configured: true, source: 'settings', last4: 'demo' })
+    expect(s.token).toEqual({ configured: true, source: 'env', last4: null })
     expect(s.providers.map((p) => p.id)).toEqual(['none', 'myteslamate', 'teslemetry', 'tesla_na', 'tesla_eu', 'tesla_cn'])
     const { items } = await api.teslaSessions({ limit: 10 })
     expect(items.length).toBeGreaterThanOrEqual(3)

@@ -62,6 +62,30 @@ export function mockViewOnlyBlock(method: string, path: string, api: string): [n
   return [403, 'view_only', VIEW_ONLY_MSG]
 }
 
+// ---- #54: API keys and Privacy & Security come from the environment unless
+// APERTURE_ALLOW_UI_SECRETS=true. ?mockUiSecrets=1 → as if it were set (tests: setMockUiSecrets).
+export const UI_SECRETS_KEY = 'aperture.mockUiSecrets'
+let uiSecretsOverride: boolean | null = null
+
+export function mockUiSecrets(): boolean {
+  return uiSecretsOverride ?? param('mockUiSecrets', UI_SECRETS_KEY) === '1'
+}
+
+/** Test hook: force the opt-in on/off (null = back to the URL/session flag). */
+export function setMockUiSecrets(v: boolean | null) {
+  uiSecretsOverride = v
+}
+
+/** Same rule as the backend: writing a key without the opt-in → 409 env_only naming the variable. */
+export function mockEnvOnly(envVar: string): [number, string, string] | null {
+  if (mockUiSecrets()) return null
+  return [
+    409,
+    'env_only',
+    `API keys come from the server environment: set ${envVar} (or ${envVar}_FILE) and restart Aperture. APERTURE_ALLOW_UI_SECRETS=true allows saving keys in Settings.`,
+  ]
+}
+
 export function mockUltraLocked(): boolean {
   return param('mockUltraLocked', ULTRA_LOCK_KEY) === '1'
 }
@@ -96,6 +120,8 @@ export function mockSecurity(): SecuritySettings {
     encryption: mockEncryption(),
     view_only: mockViewOnly(),
     view_only_locked: mockViewOnlyLocked(),
+    internet_locked: false,
+    ui_secrets: mockUiSecrets(),
   }
 }
 
@@ -109,6 +135,14 @@ export function mockUpdateSecurity(p: SecurityPatch): { error: [number, string, 
     security.view_only = false
     return { ok: mockSecurity() }
   }
+  if (!mockUiSecrets())
+    return {
+      error: [
+        409,
+        'env_only',
+        'Privacy & Security comes from the server environment (APERTURE_ULTRA_SECURE, APERTURE_INTERNET_ACCESS, APERTURE_CAR_CONTROL, APERTURE_VIEW_ONLY). APERTURE_ALLOW_UI_SECRETS=true allows changing it in Settings.',
+      ],
+    }
   if (mockUltraLocked() && (p.ultra_secure === false || p.internet_access === true || p.vehicle_controls === true))
     return { error: [409, 'ultra_secure_locked', "Ultra Secure Mode is locked by APERTURE_ULTRA_SECURE and can't be turned off from Settings"] }
   if (security.ultra_secure && p.ultra_secure === false && p.confirm !== true)

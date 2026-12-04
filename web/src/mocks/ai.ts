@@ -1,11 +1,12 @@
 // Ion (AI assistant) mocks: settings, a scripted streaming conversation with
 // tool chips and a proposal card, proposals apply/dismiss/undo, MCP clients.
-// Fake data only; no real keys (the "key" is just a last4 placeholder).
+// Fake data only; no real keys (a key is only its source: env for the demo, settings once saved).
 import { delay, http, HttpResponse } from 'msw'
 import { API_BASE } from '@/api/client'
 import type { AiChatEvent, AiConversationDetail, AiProposal, AiSettings, AiSettingsInput, AiToolActivity, McpClient } from '@/api/types'
 import { charges, drives, settings as appSettings } from './data'
 import { allTrips, batteryHealth } from './insights'
+import { mockEnvOnly } from './control'
 
 const API = API_BASE
 const now = () => new Date().toISOString()
@@ -37,7 +38,7 @@ const state = {
   enabled: true,
   provider: 'anthropic' as AiSettings['provider'],
   models: { anthropic: 'claude-opus-5-5', openai: 'gpt-6.2-sol', gemini: 'gemini-3.8-flash', local: 'llama3.1' } as Record<string, string>,
-  keys: { anthropic: 'demo', openai: null, gemini: null, local: null } as Record<string, string | null>,
+  keys: { anthropic: 'env', openai: null, gemini: null, local: null } as Record<string, 'env' | 'settings' | null>,
   local_url: null as string | null,
   effort: 'medium' as AiSettings['effort'],
   monthly_cap_usd: 10,
@@ -73,7 +74,7 @@ function settings(): AiSettings {
         label: LABELS[id],
         host: HOSTS[id],
         key_required: id !== 'local',
-        key: { configured: !!state.keys[id], source: state.keys[id] ? ('settings' as const) : null, last4: state.keys[id] ? 'x7Qa' : null },
+        key: { configured: !!state.keys[id], source: state.keys[id] ?? null, last4: null },
         model: state.models[id],
         models,
         priced: models.some((m) => m.id === state.models[id]),
@@ -291,6 +292,8 @@ export const aiHandlers = [
   http.put(`${API}/ai/settings`, async ({ request }) => {
     const b = (await request.json()) as AiSettingsInput
     const target = b.provider ?? state.provider
+    const envOnly = b.api_key || b.clear_key ? mockEnvOnly(`APERTURE_${target === 'local' ? 'LOCAL_AI' : target.toUpperCase()}_API_KEY`) : null
+    if (envOnly) return HttpResponse.json({ error: { code: envOnly[1], message: envOnly[2] } }, { status: envOnly[0] })
     if (b.enabled != null) state.enabled = b.enabled
     if (b.provider) state.provider = b.provider
     if (b.model) state.models[target] = b.model
@@ -299,7 +302,7 @@ export const aiHandlers = [
     if (b.monthly_cap_usd != null) state.monthly_cap_usd = b.monthly_cap_usd
     if (b.share_precise_locations != null) state.share_precise_locations = b.share_precise_locations
     if (b.mcp_enabled != null) state.mcp_enabled = b.mcp_enabled
-    if (b.api_key) state.keys[target] = 'set'
+    if (b.api_key) state.keys[target] = 'settings'
     if (b.clear_key) state.keys[target] = null
     await delay(150)
     return HttpResponse.json(settings())

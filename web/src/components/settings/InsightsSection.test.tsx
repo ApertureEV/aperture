@@ -20,6 +20,7 @@ const settings = (unit: 'km' | 'mi', currency = 'USD'): Settings => ({
   car_commands: [],
   view_only: false,
   teslamate_schema: { status: 'ok', checked_at: null, teslamate_schema_version: null, problems: [], affected: [] },
+  ui_secrets: true, // these tests cover the APERTURE_ALLOW_UI_SECRETS editing UI (#54)
 })
 
 function fuel(s: InsightSettings, over: Partial<FuelStatus['eia']['key']> = {}): FuelStatus {
@@ -83,11 +84,11 @@ describe('Settings → Savings vs. gas', () => {
     expect(html).toContain('aria-label="Custom MPG"')
   })
 
-  it('EIA on: key shown only as ••••last4, region picker and refresh', () => {
+  it('EIA on: key shown only as •••• (opt-in), region picker and refresh', () => {
     const s: InsightSettings = { ...DEFAULT_INSIGHT_SETTINGS, eia_enabled: true, fuel_price_source: 'eia' }
-    const html = render(s, 'mi', { configured: true, source: 'settings', last4: 'xxxx' })
+    const html = render(s, 'mi', { configured: true, source: 'settings', last4: null })
     expect(html).toContain('EIA API key')
-    expect(html).toContain('••••xxxx')
+    expect(html).toContain('••••')
     expect(html).toContain('Region')
     expect(html).toContain('Refresh now')
     expect(html).not.toContain('eia_test')

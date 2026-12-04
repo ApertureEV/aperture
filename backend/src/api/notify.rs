@@ -67,7 +67,7 @@ async fn view(st: &AppState) -> NotifyView {
             writable,
             state_dir: st.cfg.state_dir.display().to_string(),
         },
-        token: TokenView { configured: token.is_some(), source: token.as_ref().map(|t| t.1), last4: token.as_ref().map(|t| t.0.last4()) },
+        token: TokenView { configured: token.is_some(), source: token.as_ref().map(|t| t.1), last4: None },
         last_sent: status.last_sent.map(Ts),
         last_error: status.last_error,
     }
@@ -105,10 +105,17 @@ async fn write_secret(st: &AppState, key: &'static str, value: Option<String>, e
     path = "/api/v1/integrations/notifications",
     tag = "notifications",
     request_body = NotifySettingsPatch,
-    responses((status = 200, description = "Settings", body = NotifyView), (status = 409, description = "`set_via_env` or `state_not_writable`", body = crate::error::ErrorBody))
+    responses((status = 200, description = "Settings", body = NotifyView), (status = 409, description = "`env_only`, `set_via_env` or `state_not_writable`", body = crate::error::ErrorBody))
 )]
 pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<NotifySettingsPatch>) -> ApiResult<Json<NotifyView>> {
     NotifySettings::validate(&p).map_err(AppError::bad_request)?;
+    // Both checks first, so a refused token never follows a saved URL.
+    if p.url.is_some() || p.clear_url == Some(true) {
+        crate::secrets_file::ensure_ui_secrets(&st.cfg, NOTIFY_URL)?;
+    }
+    if p.token.is_some() || p.clear_token == Some(true) {
+        crate::secrets_file::ensure_ui_secrets(&st.cfg, NOTIFY_TOKEN)?;
+    }
     let mut s = NotifySettings::load(&st.kv).await;
     let had_url = notify::resolve_url(&st.cfg, &st.secrets).is_some();
     if p.url.is_some() || p.clear_url == Some(true) {

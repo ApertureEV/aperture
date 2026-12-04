@@ -65,6 +65,7 @@ export const settings: Settings = {
   // Overridden per request by the mock View-only switch (mockViewOnly()).
   view_only: false,
   teslamate_schema: { status: 'ok', checked_at: '2026-01-01T00:00:00Z', teslamate_schema_version: '20260101000000', problems: [], affected: [] },
+  ui_secrets: false,
 }
 
 export const geofences: Geofence[] = []
@@ -248,7 +249,7 @@ export const dcfcSettings: DcfcSettings = {
   currency: 'USD',
   auto_available: true,
   fx_enabled: false,
-  key: { configured: true, source: 'settings', last4: 'xxxx', writable: true, state_dir: '/data/state' },
+  key: { configured: true, source: 'env', last4: null, writable: true, state_dir: '/data/state' },
 }
 export const priceSuggestions = new Map<number, PriceSuggestion>()
 

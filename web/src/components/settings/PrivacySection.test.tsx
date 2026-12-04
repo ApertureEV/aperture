@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { SecuritySettings } from '@/api/types'
 import { qk } from '@/api/queries'
-import { mockSecurity, mockUpdateSecurity, resetMockSecurity } from '@/mocks/control'
+import { mockSecurity, mockUpdateSecurity, resetMockSecurity, setMockUiSecrets } from '@/mocks/control'
 import { EncryptionCard, UltraSecureGroup } from './PrivacySection'
 import { ENCRYPTION_KEY_MISSING_MESSAGE, saveErrorMessage, sourceBadge, sourceLabel } from '@/lib/secrets'
 import { ApiError } from '@/api/client'
@@ -21,6 +21,9 @@ function sw(html: string, label: string) {
   return { checked: /aria-checked="true"/.test(m), disabled: /disabled=""/.test(m) }
 }
 
+// These tests change the switches: the APERTURE_ALLOW_UI_SECRETS opt-in (#54; the env-only default is in EnvOnly.test.tsx).
+beforeAll(() => setMockUiSecrets(true))
+afterAll(() => setMockUiSecrets(null))
 afterEach(() => resetMockSecurity())
 
 describe('Settings → Privacy & Security: Ultra Secure Mode', () => {
@@ -104,8 +107,8 @@ describe('Settings → Privacy & Security: Encryption', () => {
   it('409 encryption_key_missing → the shared save message; file source labelled', () => {
     expect(saveErrorMessage(new ApiError(409, 'encryption_key_missing', 'no master key'))).toBe(ENCRYPTION_KEY_MISSING_MESSAGE)
     expect(saveErrorMessage(new ApiError(400, 'bad_request', 'nope'))).toBe('nope')
-    expect(sourceBadge('file')).toBe('Set by file (_FILE)')
-    expect(sourceLabel({ configured: true, source: 'env' })).toBe('Set via environment')
+    expect(sourceBadge('file')).toBe('Configured by file (_FILE)')
+    expect(sourceLabel({ configured: true, source: 'env' })).toBe('Configured via environment')
     expect(sourceLabel({ configured: true, source: 'settings' })).toBe('Saved in Settings')
   })
 })

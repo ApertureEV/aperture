@@ -163,6 +163,8 @@ async fn app(pool: &PgPool, state_dir: &Path, base: &str, env: &[(&str, &str)]) 
     let mut m: HashMap<String, String> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     m.insert("APERTURE_AUTH".into(), "none".into());
     m.insert("APERTURE_TILES_DIR".into(), "/nonexistent-aperture-tiles".into());
+    // These tests save keys / switches from Settings: the #54 opt-in (a test may override it).
+    m.entry("APERTURE_ALLOW_UI_SECRETS".into()).or_insert("true".into());
     m.insert("APERTURE_STATE_DIR".into(), state_dir.display().to_string());
     let _key = common::with_master_key(&mut m, state_dir);
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
@@ -278,7 +280,7 @@ async fn key_handling() {
     let (s, v, raw) = call(&a, Method::PUT, "/api/v1/integrations/dcfc", Some(json!({"api_key": KEY}))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert!(!raw.contains(KEY), "key must never be returned");
-    assert_eq!(v["key"], json!({"configured": true, "source": "settings", "last4": "xxxx", "writable": true, "state_dir": dir.path().display().to_string()}));
+    assert_eq!(v["key"], json!({"configured": true, "source": "settings", "last4": null, "writable": true, "state_dir": dir.path().display().to_string()}));
     assert_eq!(v["enabled"], true, "first key enables the integration");
     let file = dir.path().join("secrets.age");
     assert!(!String::from_utf8_lossy(&std::fs::read(&file).unwrap()).contains(KEY), "encrypted at rest");
@@ -328,7 +330,7 @@ async fn key_handling() {
     write_key(dir.path(), KEY);
     let env_app = app(&pool, dir.path(), &base, &[("APERTURE_DCFC_API_KEY", WRONG_KEY)]).await;
     let (_, v, raw) = call(&env_app, Method::GET, "/api/v1/integrations/dcfc", None).await;
-    assert_eq!((v["key"]["source"].as_str(), v["key"]["last4"].as_str()), (Some("env"), Some("rong")));
+    assert_eq!((v["key"]["source"].as_str(), v["key"]["last4"].as_str()), (Some("env"), None));
     assert!(!raw.contains(WRONG_KEY));
     let (s, v, _) = call(&env_app, Method::PUT, "/api/v1/integrations/dcfc", Some(json!({"api_key": KEY}))).await;
     assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("key_set_via_env")));

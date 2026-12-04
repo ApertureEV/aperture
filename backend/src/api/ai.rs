@@ -97,7 +97,7 @@ async fn view(st: &AppState) -> ApiResult<AiView> {
                 label: p.label(),
                 host: p.egress().host(),
                 key_required: p.key_required(),
-                key: KeyView { configured: key.is_some(), source: key.as_ref().map(|k| k.1), last4: key.as_ref().map(|k| k.0.last4()) },
+                key: KeyView { configured: key.is_some(), source: key.as_ref().map(|k| k.1), last4: None },
                 priced: providers::price_of(p, &model).is_some(),
                 model,
                 models: providers::curated(p),
@@ -132,7 +132,7 @@ pub async fn get_settings(State(st): State<AppState>) -> ApiResult<Json<AiView>>
     path = "/api/v1/ai/settings",
     tag = "ai",
     request_body = AiSettingsPatch,
-    responses((status = 200, description = "Ion settings", body = AiView), (status = 409, description = "`key_set_via_env` or `state_not_writable`", body = crate::error::ErrorBody))
+    responses((status = 200, description = "Ion settings", body = AiView), (status = 409, description = "`env_only`, `key_set_via_env` or `state_not_writable`", body = crate::error::ErrorBody))
 )]
 pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<AiSettingsPatch>) -> ApiResult<Json<AiView>> {
     AiSettings::validate(&p).map_err(AppError::bad_request)?;
@@ -145,6 +145,7 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<AiSett
     }
     if p.api_key.is_some() || clear {
         let var = key_provider.key_var();
+        crate::secrets_file::ensure_ui_secrets(&st.cfg, var)?;
         if st.cfg.ai_keys.contains_key(var) {
             return Err(AppError::new(StatusCode::CONFLICT, "key_set_via_env", format!("The API key is set via the {var} environment variable")));
         }

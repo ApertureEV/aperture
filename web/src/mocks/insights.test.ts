@@ -3,12 +3,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { setupServer } from 'msw/node'
 import { api, ApiError } from '@/api/client'
 import { insightSettings, makeInsightHandlers } from './insights'
+import { setMockUiSecrets } from './control'
 
 const ORIGIN = 'http://aperture.test'
 const server = setupServer(...makeInsightHandlers(`${ORIGIN}/api/v1`)) // the full set includes an SSE handler Node can't construct
 const realFetch = globalThis.fetch
 
 beforeAll(() => {
+  setMockUiSecrets(true) // these tests save keys: the APERTURE_ALLOW_UI_SECRETS opt-in (#54)
   server.listen({ onUnhandledFrame: 'error' })
   // The client uses same-origin relative URLs; give Node an origin.
   const intercepted = globalThis.fetch
@@ -16,6 +18,7 @@ beforeAll(() => {
     intercepted(typeof input === 'string' && input.startsWith('/') ? `${ORIGIN}${input}` : input, init)) as typeof fetch
 })
 afterAll(() => {
+  setMockUiSecrets(null)
   globalThis.fetch = realFetch
   server.close()
 })
@@ -65,7 +68,7 @@ describe('insights mocks', () => {
     await expect(api.updateFuel({ eia_api_key: 'no' })).rejects.toMatchObject({ status: 400 })
     const f1 = await api.updateFuel({ eia_api_key: 'eia_test_xxxxxxxxxxxx' })
     expect(JSON.stringify(f1)).not.toContain('eia_test')
-    expect(f1.eia.key).toMatchObject({ configured: true, last4: 'xxxx' })
+    expect(f1.eia.key).toMatchObject({ configured: true, last4: null })
     const manual = await api.savings(1, {})
     expect(manual.fuel.price_source).toBe('manual')
     expect(manual.fuel.avg_price_per_l).toBeCloseTo(insightSettings.petrol_price_per_l, 6)
@@ -81,7 +84,7 @@ describe('insights mocks', () => {
 })
 
 describe('notifications mocks', () => {
-  it('never return the URL or token, only host and last4', async () => {
+  it('never return the URL or token, only the host (no last4, #54)', async () => {
     const before = await api.notifications()
     expect(before.target.configured).toBe(false)
     await expect(api.testNotifications()).rejects.toMatchObject({ code: 'notify_not_configured' })
@@ -91,7 +94,7 @@ describe('notifications mocks', () => {
     expect(text).not.toContain('very-secret-topic')
     expect(text).not.toContain('tk_xxxxxxxx')
     expect(after.target).toMatchObject({ configured: true, host: 'ntfy', source: 'settings' })
-    expect(after.token.last4).toBe('xxxx')
+    expect(after.token.last4).toBeNull()
     expect(after.enabled).toBe(true)
     expect((await api.testNotifications()).ok).toBe(true)
   })
