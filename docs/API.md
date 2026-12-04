@@ -151,14 +151,14 @@ interface Car {
   exterior_color: string | null; wheel_type: string | null;
   free_supercharging: boolean;
   battery_capacity_kwh: number | null; // estimate: from recent charges, (energy_added / ΔSoC%) × 100, median of last 20 with ΔSoC ≥ 20; else null
-  source: VehicleSource /* which data provider records this car */;
+  source: ProviderId /* which data provider (logger) records this car */;
   nickname: string | null /* Aperture-owned (aperture.vehicle_profiles), e.g. "Steve's"; never written to TeslaMate */;
   note: string | null     /* Aperture-owned free text, e.g. "Lease ends 2027-06" */;
   label: string           /* what the UI shows: nickname ?? name ?? "Car {id}" */;
 }
-// Data provider of a vehicle. Only "teslamate" today; other providers (e.g. RivianMate) are added later and
-// get their own values here. Aperture-owned per-vehicle data is keyed by (source, car id).
-type VehicleSource = "teslamate";
+// `source`: Vehicle Connectivity's `ProviderId` (below), one enum for both. Cars from /cars are "teslamate" today;
+// other providers' vehicles join when they are listed here. Aperture-owned per-vehicle data (profiles, driver
+// assignments) is keyed by (source, car id).
 // PUT /cars/:id/profile body. Trimmed; empty string → null. nickname ≤ 40 chars, note ≤ 500 chars, no control chars
 // (newlines allowed in note).
 interface VehicleProfileInput { nickname: string | null; note: string | null }

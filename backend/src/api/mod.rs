@@ -17,6 +17,7 @@ mod commands;
 mod dcfc;
 mod drives;
 mod fleet;
+mod garage;
 mod geofences;
 pub mod guard;
 mod heatmap;
@@ -371,6 +372,10 @@ fn protected_routes(read_only: bool, st: Option<&AppState>) -> OpenApiRouter<App
         .add(routes!(misc::map_config))
         // cars
         .add(routes!(cars::list))
+        .add(routes!(garage::put_profile))
+        .add(routes!(garage::summary))
+        .add(routes!(garage::drive_stats))
+        .add(routes!(garage::charge_stats))
         .add(routes!(cars::state))
         .add(routes!(cars::summary))
         .add(routes!(cars::get_departure))
