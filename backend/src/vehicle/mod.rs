@@ -305,6 +305,7 @@ pub async fn profile(pool: &PgPool, app: Option<&AppDb>, car_id: i64) -> Result<
 pub struct Vehicle {
     pub nhtsa: Nhtsa,
     schema: OnceCell<bool>,
+    profiles: OnceCell<bool>,
 }
 
 impl Default for Vehicle {
@@ -315,7 +316,26 @@ impl Default for Vehicle {
 
 impl Vehicle {
     pub fn new(nhtsa: Nhtsa) -> Self {
-        Self { nhtsa, schema: OnceCell::new() }
+        Self { nhtsa, schema: OnceCell::new(), profiles: OnceCell::new() }
+    }
+
+    /// Creates `aperture.vehicle_profiles` once (unless `no_migrate`). Returns whether it is usable.
+    pub async fn ensure_profiles(&self, app: &AppDb, no_migrate: bool) -> bool {
+        *self
+            .profiles
+            .get_or_init(|| async {
+                if no_migrate {
+                    return crate::garage::table_exists(app).await;
+                }
+                match crate::garage::ensure_schema(app).await {
+                    Ok(()) => true,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "could not create aperture.vehicle_profiles; trying an existing table");
+                        crate::garage::table_exists(app).await
+                    }
+                }
+            })
+            .await
     }
 
     /// Creates the NHTSA cache tables once (unless `no_migrate`). Returns whether they are usable.

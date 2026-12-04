@@ -24,6 +24,7 @@ pub mod encrypted_fields;
 pub mod error;
 pub mod fleet;
 pub mod fuel;
+pub mod garage;
 pub mod geo;
 pub mod hardening;
 pub mod heatmap;
