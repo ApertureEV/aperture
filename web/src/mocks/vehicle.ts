@@ -7,7 +7,7 @@ import type {
 } from '@/api/types'
 import { median } from '@/lib/insights'
 import { validDeliveryDate } from '@/lib/vehicle'
-import { car, charges, drives, odometerKm } from './data'
+import { car, carById, charges, drives, odometerKm } from './data'
 
 // Under the Pages demo the API lives at /aperture/api/v1 (withBase), like every other mock.
 const API_PATH = API_BASE
@@ -226,13 +226,13 @@ function err(status: number, code: string, message: string) {
 
 export const makeVehicleHandlers = (API = API_PATH) => [
   http.get(`${API}/cars/:id/vehicle`, async ({ params }) => {
-    if (Number(params.id) !== car.id) return err(404, 'not_found', 'no such car')
+    if (!carById(Number(params.id))) return err(404, 'not_found', 'no such car')
     await latency()
     return HttpResponse.json(mockReport())
   }),
   http.put(`${API}/cars/:id/vehicle`, async ({ params, request }) => {
     if (request.headers.get('X-Aperture') !== '1') return err(403, 'csrf', 'Missing X-Aperture header')
-    if (Number(params.id) !== car.id) return err(404, 'not_found', 'no such car')
+    if (!carById(Number(params.id))) return err(404, 'not_found', 'no such car')
     const b = (await request.json().catch(() => ({}))) as { delivery_date?: string | null }
     const d = b.delivery_date?.trim() || null
     if (d) {
@@ -244,7 +244,7 @@ export const makeVehicleHandlers = (API = API_PATH) => [
     return HttpResponse.json(mockReport())
   }),
   http.get(`${API}/cars/:id/vehicle/recalls`, async ({ params }) => {
-    if (Number(params.id) !== car.id) return err(404, 'not_found', 'no such car')
+    if (!carById(Number(params.id))) return err(404, 'not_found', 'no such car')
     await latency()
     return HttpResponse.json(mockRecalls())
   }),

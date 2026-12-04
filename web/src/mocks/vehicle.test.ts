@@ -31,7 +31,7 @@ describe('vehicle mocks', () => {
     expect(r.warranty?.battery.years).toBe(8)
     expect(r.charging_curve.slow.length).toBeLessThanOrEqual(20)
     expect(r.profile.nhtsa).toBeNull()
-    await expect(api.vehicle(2)).rejects.toMatchObject({ status: 404 })
+    await expect(api.vehicle(99)).rejects.toMatchObject({ status: 404 })
   })
 
   it('battery health uses the nominal capacity', async () => {
