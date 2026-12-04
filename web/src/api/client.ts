@@ -10,6 +10,7 @@ import type { SecuritySettings, SecurityPatch,
   VehicleReport, VehicleSettings, RecallList,
   ParkingHeatmap, ParkingSettings, ParkingSpot, ParkingStay, PlaceHit, RangePrediction, RangeRequestQuery,
   TeslaFleetSettings, TeslaFleetSettingsInput, TeslaFleetStatus, TeslaFleetTestResult, TeslaChargingSession, TeslaRematchResult, TeslaSessionStatus,
+  Connectivity,
   DriveFsd, FsdSummary,
   AiAuditEntry, AiConversation, AiConversationDetail, AiProposal, AiProposalStatus, AiSettings, AiSettingsInput, McpClient, McpClientCreated,
   AppSettingsPatch, LoginBody, ChargeCostPatch, TeslaSyncInput, McpClientInput, RecalcInput, GeofenceTariffInput, TariffPreviewInput,
@@ -191,6 +192,9 @@ export const api = {
   rematchTeslaFleet: () => request<TeslaRematchResult>('/integrations/tesla/rematch', { method: 'POST' }),
   teslaSessions: (q: { status?: TeslaSessionStatus; limit?: number } = {}) =>
     request<{ items: TeslaChargingSession[] }>('/integrations/tesla/sessions', { query: { ...q } }),
+  // ---- Vehicle connectivity
+  connectivity: () => request<Connectivity>('/connectivity'),
+  syncRivianMate: () => request<Connectivity>('/connectivity/rivianmate/sync', { method: 'POST' }),
   driveFsd: (id: number) => request<DriveFsd>(`/drives/${id}/fsd`),
   fsdSummary: (id: number, q: RangeQuery = {}) => request<FsdSummary>(`/cars/${id}/insights/fsd`, { query: { ...q } }),
   /** Only works when Settings.car_control === "enabled" (404 otherwise). Always sends confirm: true. */

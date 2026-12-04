@@ -9267,6 +9267,183 @@
         ]
       }
     },
+    "/api/v1/connectivity": {
+      "get": {
+        "tags": [
+          "connectivity"
+        ],
+        "summary": "Every vehicle data provider, its status and vehicles.",
+        "operationId": "connectivity_get",
+        "responses": {
+          "200": {
+            "description": "Providers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connectivity"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/connectivity/rivianmate/sync": {
+      "post": {
+        "tags": [
+          "connectivity"
+        ],
+        "summary": "Starts a RivianMate sync now (in the background) and returns 202 with the providers.",
+        "operationId": "connectivity_sync_rivianmate",
+        "parameters": [
+          {
+            "name": "X-Aperture",
+            "in": "header",
+            "description": "CSRF guard; must be `1`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connectivity"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "RivianMate is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`payload_too_large`: the body is over the limit (64 KiB)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`: a body that is not `application/json`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/integrations/tesla": {
       "get": {
         "tags": [
@@ -12641,6 +12818,182 @@
           "exact",
           "approx"
         ]
+      },
+      "ConnectedVehicle": {
+        "type": "object",
+        "description": "`ConnectedVehicle` in docs/API.md (never a VIN).",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "Connectivity": {
+        "type": "object",
+        "description": "`Connectivity` in docs/API.md.",
+        "required": [
+          "providers"
+        ],
+        "properties": {
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectivityProvider"
+            }
+          }
+        }
+      },
+      "ConnectivityCounts": {
+        "type": "object",
+        "description": "`ConnectivityCounts` in docs/API.md: rows mirrored for one source.",
+        "required": [
+          "vehicles",
+          "drives",
+          "charges",
+          "positions"
+        ],
+        "properties": {
+          "vehicles": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "drives": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "charges": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "positions": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ConnectivityProvider": {
+        "type": "object",
+        "description": "`ConnectivityProvider` in docs/API.md.",
+        "required": [
+          "id",
+          "name",
+          "make",
+          "status",
+          "mode",
+          "vehicles",
+          "schema_missing",
+          "syncing"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ProviderId"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name of the logger, e.g. `RivianMate`."
+          },
+          "make": {
+            "type": "string",
+            "description": "The vehicle make it logs, e.g. `Rivian`."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProviderStatus"
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`host:port/database` (never the user or password); `null` when not configured."
+          },
+          "config_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`env` or `file` (`<VAR>_FILE`); `null` when not configured."
+          },
+          "mode": {
+            "type": "string",
+            "description": "`direct` (Aperture reads the logger's own tables) or `mirror` (copied into AVD tables)."
+          },
+          "vehicles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectedVehicle"
+            }
+          },
+          "counts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectivityCounts",
+                "description": "Mirror providers only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_sync_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Iso"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_success_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Iso"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "schema_missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Columns the logger's database lacks (schema mismatch); empty when fine."
+          },
+          "syncing": {
+            "type": "boolean"
+          },
+          "setup_env": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Environment variable that configures it; `null` for planned providers."
+          }
+        }
       },
       "CostSegment": {
         "type": "object",
@@ -17619,6 +17972,17 @@
           "webhook"
         ]
       },
+      "ProviderId": {
+        "type": "string",
+        "description": "`ProviderId` in docs/API.md.",
+        "enum": [
+          "teslamate",
+          "rivianmate",
+          "lucidmate",
+          "bydmate",
+          "xiaomimate"
+        ]
+      },
       "ProviderInfo": {
         "type": "object",
         "description": "`FleetProviderInfo` in docs/API.md.",
@@ -17676,6 +18040,17 @@
             ]
           }
         }
+      },
+      "ProviderStatus": {
+        "type": "string",
+        "description": "`ProviderStatus` in docs/API.md.",
+        "enum": [
+          "connected",
+          "pending",
+          "error",
+          "not_configured",
+          "planned"
+        ]
       },
       "Quota": {
         "type": "object",
@@ -21235,6 +21610,10 @@
     {
       "name": "notifications",
       "description": "Notifications (optional integration)"
+    },
+    {
+      "name": "connectivity",
+      "description": "Vehicle connectivity: TeslaMate, RivianMate (mirrored read-only) and planned providers"
     },
     {
       "name": "tesla",

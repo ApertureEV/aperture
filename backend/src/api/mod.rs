@@ -10,6 +10,7 @@
 mod ai;
 mod cars;
 mod charges;
+mod connectivity;
 pub mod command_doc;
 #[cfg(feature = "car-control")]
 mod commands;
@@ -438,6 +439,9 @@ fn protected_routes(read_only: bool, st: Option<&AppState>) -> OpenApiRouter<App
         .add(routes!(notify::get_settings))
         .add(routes!(notify::put_settings))
         .add(routes!(notify::test))
+        // vehicle connectivity
+        .add(routes!(connectivity::get))
+        .add(routes!(connectivity::sync_rivianmate))
         // Tesla Fleet
         .add(routes!(fleet::get_settings))
         .add(routes!(fleet::put_settings))

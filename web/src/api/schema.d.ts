@@ -1172,6 +1172,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/connectivity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every vehicle data provider, its status and vehicles. */
+        get: operations["connectivity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connectivity/rivianmate/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts a RivianMate sync now (in the background) and returns 202 with the providers. */
+        post: operations["connectivity_sync_rivianmate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integrations/tesla": {
         parameters: {
             query?: never;
@@ -1901,6 +1935,53 @@ export interface components {
         };
         /** @enum {string} */
         Confidence: "exact" | "approx";
+        /** @description `ConnectedVehicle` in docs/API.md (never a VIN). */
+        ConnectedVehicle: {
+            name?: string | null;
+            model?: string | null;
+            /** Format: int32 */
+            model_year?: number | null;
+        };
+        /** @description `Connectivity` in docs/API.md. */
+        Connectivity: {
+            providers: components["schemas"]["ConnectivityProvider"][];
+        };
+        /** @description `ConnectivityCounts` in docs/API.md: rows mirrored for one source. */
+        ConnectivityCounts: {
+            /** Format: int64 */
+            vehicles: number;
+            /** Format: int64 */
+            drives: number;
+            /** Format: int64 */
+            charges: number;
+            /** Format: int64 */
+            positions: number;
+        };
+        /** @description `ConnectivityProvider` in docs/API.md. */
+        ConnectivityProvider: {
+            id: components["schemas"]["ProviderId"];
+            /** @description Display name of the logger, e.g. `RivianMate`. */
+            name: string;
+            /** @description The vehicle make it logs, e.g. `Rivian`. */
+            make: string;
+            status: components["schemas"]["ProviderStatus"];
+            /** @description `host:port/database` (never the user or password); `null` when not configured. */
+            host?: string | null;
+            /** @description `env` or `file` (`<VAR>_FILE`); `null` when not configured. */
+            config_source?: string | null;
+            /** @description `direct` (Aperture reads the logger's own tables) or `mirror` (copied into AVD tables). */
+            mode: string;
+            vehicles: components["schemas"]["ConnectedVehicle"][];
+            counts?: components["schemas"]["ConnectivityCounts"] | null;
+            last_sync_at?: components["schemas"]["Iso"] | null;
+            last_success_at?: components["schemas"]["Iso"] | null;
+            last_error?: string | null;
+            /** @description Columns the logger's database lacks (schema mismatch); empty when fine. */
+            schema_missing: string[];
+            syncing: boolean;
+            /** @description Environment variable that configures it; `null` for planned providers. */
+            setup_env?: string | null;
+        };
         /** @description `CostSegment` in docs/API.md. */
         CostSegment: {
             start: components["schemas"]["Iso"];
@@ -3265,6 +3346,11 @@ export interface components {
         PriceSuggestionStatus: "pending" | "accepted" | "rejected" | "auto" | "undone";
         /** @enum {string} */
         Provider: "ntfy" | "webhook";
+        /**
+         * @description `ProviderId` in docs/API.md.
+         * @enum {string}
+         */
+        ProviderId: "teslamate" | "rivianmate" | "lucidmate" | "bydmate" | "xiaomimate";
         /** @description `FleetProviderInfo` in docs/API.md. */
         ProviderInfo: {
             id: components["schemas"]["TeslaProviderId"];
@@ -3278,6 +3364,11 @@ export interface components {
             pricing_url?: string | null;
             token_url?: string | null;
         };
+        /**
+         * @description `ProviderStatus` in docs/API.md.
+         * @enum {string}
+         */
+        ProviderStatus: "connected" | "pending" | "error" | "not_configured" | "planned";
         /** @description Daily quota as last reported by the API. */
         Quota: {
             /** Format: int64 */
@@ -10903,6 +10994,148 @@ export interface operations {
             };
             /** @description `notify_failed` */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    connectivity_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Providers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connectivity"];
+                };
+            };
+            /** @description `invalid_request`: the request does not match this contract (unknown field, out-of-range value, …) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    connectivity_sync_rivianmate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF guard; must be `1`. */
+                "X-Aperture": "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connectivity"];
+                };
+            };
+            /** @description RivianMate is not configured */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `payload_too_large`: the body is over the limit (64 KiB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unsupported_media_type`: a body that is not `application/json` */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

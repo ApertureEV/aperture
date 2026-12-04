@@ -812,6 +812,22 @@ interface TeslaBillBrief {
 }
 interface TeslaRematchResult { sessions: number; matched: number; applied: number; unmatched: number }
 
+// ---- Vehicle connectivity (Settings → Vehicle Connectivity; see "Vehicle connectivity" below)
+type ProviderId = "teslamate" | "rivianmate" | "lucidmate" | "bydmate" | "xiaomimate";
+type ProviderStatus = "connected" | "pending" /* configured, first sync not done */ | "error" | "not_configured" | "planned";
+interface ConnectedVehicle { name: string | null; model: string | null; model_year: number | null } // never a VIN
+interface ConnectivityCounts { vehicles: number; drives: number; charges: number; positions: number }
+interface ConnectivityProvider {
+  id: ProviderId; name: string /* "RivianMate" */; make: string /* "Rivian" */; status: ProviderStatus;
+  host: string | null /* host:port/database, never user or password */; config_source: "env" | "file" | null;
+  mode: "direct" /* Aperture reads the logger's tables (TeslaMate) */ | "mirror" /* copied into Aperture's database: AVD tables, or TeslaMate's layout for TeslaMateApi (APERTURE_SOURCE=teslamateapi) */;
+  vehicles: ConnectedVehicle[]; counts: ConnectivityCounts | null /* mirror providers */;
+  last_sync_at: ISO | null; last_success_at: ISO | null; last_error: string | null;
+  schema_missing: string[] /* "table.column" the logger's database lacks */; syncing: boolean;
+  setup_env: string | null /* env var that configures it; null for planned providers */;
+}
+interface Connectivity { providers: ConnectivityProvider[] } // always all five, in this order
+
 // ---- FSD miles (Teslemetry only). Samples of the Fleet Telemetry counters SelfDrivingMilesSinceReset (HW4, firmware
 // 2025.44.25.5+, 1-mile steps) and MilesSinceReset, stored in aperture.fsd_samples. An APPROXIMATION: the counter says how
 // many FSD miles were added and roughly when, not when FSD was engaged (there is no engagement-state field).
@@ -1088,6 +1104,8 @@ interface CommandLogEntry {
 | POST | `/api/v1/mirror/test` | `MirrorTestResult` | body `MirrorConfigInput` (`reset` ignored); dry run (`/cars` + `/globalsettings`), stores nothing; upstream failures are 200 `ok: false`; 400 `invalid_request` / `egress_blocked` (self-hosted URL not on the private network); strict rate limit |
 | PUT | `/api/v1/mirror/config` | `MirrorStatus` | body `MirrorConfigInput`; runs the test first (400 `mirror_test_failed`); switches to mirror mode without a restart; 409 `set_via_env` / `teslamate_mode` / `no_app_database` / `mirror_not_empty` (another instance's data: resend with `reset: true`) / `busy` / `not_a_mirror_database` / `encryption_key_missing` / `state_not_writable`; strict rate limit |
 | DELETE | `/api/v1/mirror/config` | `MirrorStatus` | UI-saved config only (409 `set_via_env`): stops syncing and forgets the URL, user and token; the mirrored data stays |
+| GET | `/api/v1/connectivity` | `Connectivity` | every provider, status, vehicles, mirror counts |
+| POST | `/api/v1/connectivity/rivianmate/sync` | 202 `Connectivity` | wakes the RivianMate mirror now (background); 400 `rivianmate_not_configured` |
 | GET | `/api/v1/drives/:id/fsd` | `DriveFsd` | |
 | GET | `/api/v1/cars/:id/insights/fsd` | `FsdSummary` | `from,to` (drives starting in the window) |
 | GET | `/api/v1/cars/:id/heatmap` | `Heatmap` | `from,to,drive_ids=1,2,3,resolution (6..11),metric` |
@@ -1610,6 +1628,51 @@ Aperture never uses `streaming.myteslamate.com` (it would take over the hosted T
     "Managed on the MyTeslaMate page" link when its provider is `myteslamate`.
   - **Settings → Data source** stays for self-hosted TeslaMate and a self-hosted TeslaMateApi.
   - While the backfill is incomplete, history screens show "Importing your history…" with the progress.
+## Vehicle connectivity
+
+Where vehicle data comes from. TeslaMate stays the default and is read **directly** (its own tables). Other loggers
+are **mirrored** read-only into Aperture's database in one source-neutral layout, **Aperture Vehicle Data (AVD) v1**,
+so every make is described the same way. Not every source has every field; AVD columns are nullable.
+
+AVD v1 (schema `aperture` in Aperture's own database, `AppDb`: `APERTURE_DB_*`, or the legacy/mirror layouts; km, km/h, kWh, kW, °C, metres, SoC 0–100, `timestamptz`):
+
+| Table | Key | Columns |
+|---|---|---|
+| `veh_vehicles` | `id`; unique `(source, source_id)` | `vin, name, make, model, model_year` |
+| `veh_drives` | `(vehicle_id, source_id)` | `started_at, ended_at, distance_km, start/end_odometer_km, start/end_soc, start/end_range_km, energy_kwh, max_speed_kmh, outside_temp_avg_c, elevation_gain_m, start/end_lat/lon, start/end_address` |
+| `veh_positions` | `(vehicle_id, at)` | `lat, lon, speed_kmh, heading_deg, elevation_m, drive_source_id` |
+| `veh_charges` | `(vehicle_id, source_id)` | `started_at, ended_at, energy_added_kwh, energy_used_kwh, start/end_soc, range_added_km, avg/max_power_kw, kind (ac/dc), lat, lon, address, network, is_home, cost, currency` |
+| `veh_charge_points` | `(vehicle_id, charge_source_id, at)` | `power_kw, soc` |
+| `veh_states` | `(vehicle_id, started_at)` | `ended_at, state (online/asleep/offline)` |
+| `veh_battery` | `(vehicle_id, at)` | `soc, range_km, capacity_kwh, odometer_km` (each carried forward) |
+| `veh_sync` | `source` | `last_sync_at, last_success_at, last_error` |
+
+TeslaMate in AVD terms (for read paths that serve several makes, #55): `cars`→`veh_vehicles`, `drives`→`veh_drives`
+(`start_km/end_km`→odometer, `start/end_rated_range_km`→range, `speed_max`, `outside_temp_avg`, SoC from the first/last
+position), `positions`→`veh_positions` (+ `battery_level`→`veh_battery.soc`), `charging_processes`→`veh_charges`
+(`charge_energy_added/used`; `kind` from `charges.fast_charger_present`), `charges`→`veh_charge_points`, `states`→`veh_states`.
+
+**RivianMate** (github.com/blike/rivianmate, GPL-3.0; Aperture uses none of its code). No public API and no MQTT, so
+Aperture reads its Postgres:
+- Env `APERTURE_RIVIANMATE_DATABASE_URL` (or `_FILE`) = `postgres://user:password@host:5432/rivianmate`. Use a
+  read-only role with `SELECT` on `vehicles, drives, location_points, charging_sessions, charging_curve_points,
+  state_fields, state_changes` only (docs/RIVIANMATE.md). Never read: `rivian_account` (encrypted Rivian tokens),
+  `app_settings`, `parallax_*`, `ota_release_notes`. The session is `default_transaction_read_only=on`.
+- Internal network only: the host must resolve to a private or loopback address (tailnet only with
+  `APERTURE_EGRESS_ALLOW_TAILNET=1`); any public address in the answer refuses it, and the connection goes to the checked
+  address. No new internet host; allowed in Ultra Secure Mode. Not an `egress.rs` purpose (Postgres, not HTTP).
+- Sync every 5 min (and on `POST …/rivianmate/sync`): first a check that every column read exists
+  (`schema_missing`, status `error`, nothing written), then per vehicle: new drives/charges by id plus those started in
+  the last 3 days again (RivianMate fills addresses/weather/end values later), GPS points and state changes from the last
+  mirrored one (1 h overlap). Idempotent upserts.
+- Mapping: `drives.*_mileage_m`/1000 → odometer km; `energy_kwh` = (start − end SoC) × `battery_capacity_kwh`;
+  `max_speed_kmh` = max of the drive's `location_points.speed_kmh`; address = "place, address".
+  `charging_sessions.energy_kwh` → `energy_used_kwh`, `pack_kwh` (else `energy_kwh`) → `energy_added_kwh`; `kind` = DC
+  when peak (else average) power > 22.5 kW; `network` = `vendor`, or "Rivian" for `charger_type = rivian_charger`.
+  Curve: one `charging_curve_points.source` per session, best first `observed, push_live, graph, push_chart, roamer,
+  electrafi, legacy`; `forecast` never. `powerState` `sleep` → asleep, `standby/ready/go/vehicle_reset` → online
+  (consecutive equal states merge). `batteryLevel, distanceToEmpty, batteryCapacity, vehicleMileage` → `veh_battery`.
+- Mirrored data is not shown on the dashboard, drives or charging pages yet (multi-vehicle read paths, #55).
 
 ## Car control (TeslaMateApi, optional)
 

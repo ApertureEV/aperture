@@ -33,6 +33,7 @@ export const qk = {
   setup: ['setup'] as const,
   tesla: ['tesla'] as const,
   teslaStatus: ['tesla', 'status'] as const,
+  connectivity: ['connectivity'] as const,
   teslaSessions: (q: object) => ['tesla', 'sessions', q] as const,
   driveFsd: (id: number) => ['drive', id, 'fsd'] as const,
   fsd: (id: number, q: object) => ['car', id, 'insights', 'fsd', q] as const,
@@ -328,6 +329,19 @@ export function useDeleteMirrorConfig() {
       invalidateSourceChange(qc)
     },
   })
+}
+
+// ---------------------------------------------------------------- Vehicle connectivity
+export const useConnectivity = () =>
+  useQuery({
+    queryKey: qk.connectivity,
+    queryFn: api.connectivity,
+    // poll faster while a mirror sync runs
+    refetchInterval: (q) => (q.state.data?.providers.some((p) => p.syncing) ? 2_000 : 60_000),
+  })
+export function useSyncRivianMate() {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: api.syncRivianMate, onSuccess: (data) => qc.setQueryData(qk.connectivity, data) })
 }
 
 // ---------------------------------------------------------------- Tesla Fleet connection

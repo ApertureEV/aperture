@@ -194,6 +194,8 @@ async fn main() -> anyhow::Result<()> {
     // TeslaMateApi mirror (APERTURE_SOURCE=teslamateapi only; return at once otherwise).
     let mirror_task = tokio::spawn(aperture::mirror::run_background(state.clone()));
     let mirror_live_task = tokio::spawn(aperture::mirror::live::run(state.clone()));
+    // Vehicle connectivity: RivianMate mirror (only when APERTURE_RIVIANMATE_DATABASE_URL is set).
+    let provider_tasks = aperture::connectivity::spawn_background(&state);
     // Smart-charging automation: only exists with car control compiled in and enabled.
     #[cfg(feature = "car-control")]
     let smart_task = aperture::smart_charge::scheduler::spawn(state.clone());
@@ -214,6 +216,9 @@ async fn main() -> anyhow::Result<()> {
     fsd_task.abort();
     mirror_task.abort();
     mirror_live_task.abort();
+    for t in provider_tasks {
+        t.abort();
+    }
     #[cfg(feature = "car-control")]
     if let Some(t) = smart_task {
         t.abort();

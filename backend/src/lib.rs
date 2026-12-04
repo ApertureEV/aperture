@@ -15,6 +15,7 @@ pub mod appdb;
 pub mod auth;
 pub mod cf_access;
 pub mod config;
+pub mod connectivity;
 pub mod control;
 pub mod cost;
 pub mod db;
