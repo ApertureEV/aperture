@@ -1747,7 +1747,8 @@ Aperture reads its Postgres:
   `app_settings`, `parallax_*`, `ota_release_notes`. The session is `default_transaction_read_only=on`.
 - Internal network only: the host must resolve to a private or loopback address (tailnet only with
   `APERTURE_EGRESS_ALLOW_TAILNET=1`); any public address in the answer refuses it, and the connection goes to the checked
-  address. No new internet host; allowed in Ultra Secure Mode. Not an `egress.rs` purpose (Postgres, not HTTP).
+  address (`hostaddr`; the host name is kept for TLS, so `sslmode=require/verify-full` work and verify-full checks the
+  certificate against the host name). No new internet host; allowed in Ultra Secure Mode. Not an `egress.rs` purpose (Postgres, not HTTP).
 - Sync every 5 min (and on `POST …/rivianmate/sync`): first a check that every column read exists
   (`schema_missing`, status `error`, nothing written), then per vehicle: new drives/charges by id plus those started in
   the last 3 days again (RivianMate fills addresses/weather/end values later), GPS points and state changes from the last
