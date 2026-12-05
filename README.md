@@ -44,6 +44,7 @@ internet route, and a separate allowlist proxy handles any outbound traffic.
 ```sh
 git clone https://github.com/ApertureEV/aperture.git && cd aperture/deploy/compose
 cp .env.example .env && cp ../../egress-proxy/allowlist.example.toml allowlist.toml
+chmod 644 allowlist.toml   # the egress proxy (UID 65532) must be able to read it
 mkdir -p state tiles secrets && sudo chown 65532:65532 state && $EDITOR .env allowlist.toml
 docker run --rm ghcr.io/apertureev/aperture keygen > secrets/master.key && chmod 600 secrets/master.key && sudo chown 65532:65532 secrets/master.key
 openssl rand -hex 32 > secrets/aperture_db_password && sudo chown 999:65532 secrets/aperture_db_password && chmod 440 secrets/aperture_db_password

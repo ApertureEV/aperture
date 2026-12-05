@@ -59,7 +59,7 @@ fn operations() -> Vec<(Method, String, String)> {
     for (path, item) in spec["paths"].as_object().unwrap() {
         for m in ["get", "put", "post", "delete", "patch"] {
             if item.get(m).is_some() {
-                let uri = path.replace("{id}", "1").replace("{command}", "wake_up");
+                let uri = path.replace("{id}", "1").replace("{command}", "wake_up").replace("{key}", "tesla");
                 out.push((Method::from_bytes(m.to_uppercase().as_bytes()).unwrap(), uri, path.clone()));
             }
         }

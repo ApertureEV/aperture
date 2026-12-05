@@ -29,6 +29,7 @@ pub fn all() -> Vec<Arc<dyn Tool>> {
         Arc::new(SearchCharges),
         Arc::new(GetDriveStats),
         Arc::new(GetChargeStats),
+        Arc::new(GetChargingNetworks),
         Arc::new(GetHeatmapSummary),
         Arc::new(ListGeofences),
         Arc::new(ListDcfcSuggestions),
@@ -250,6 +251,7 @@ fn charge_json(p: &Privacy, c: &ChargeSummary) -> Value {
         "geofence_id": c.place.geofence_id,
         "kind": c.kind,
         "fast_charger_brand": c.fast_charger_brand,
+        "network": c.network.as_ref().map(|n| n.name.as_str()),
         "energy_added_kwh": c.energy_added_kwh.map(r2),
         "energy_used_kwh": c.energy_used_kwh.map(r2),
         "soc_start": c.start_battery_level,
@@ -282,7 +284,7 @@ tool!(
     ToolKind::Read,
     "List or search charging sessions. Filter by date window, kind (ac/dc), place name and `uncosted_only` (sessions \
      with no cost yet); sort by newest, oldest, most_expensive, most_energy or highest_price_per_kwh. Returns the \
-     matching count, totals (kWh, cost in the app currency) and up to `limit` sessions with cost source and any DCFC \
+     matching count, totals (kWh, cost in the app currency) and up to `limit` sessions with cost source, charging network and any DCFC \
      Tracker price suggestion.",
     object(&[
         car_id_prop(),
@@ -433,6 +435,44 @@ async fn charge_stats(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolErr
     let mut v = serde_json::to_value(stats).map_err(|_| ToolError::Failed("serialization".into()))?;
     tail(&mut v, "buckets", 24);
     Ok(json!({"car_id": car, "currency": ctx.currency, "stats": v}).into())
+}
+
+tool!(
+    GetChargingNetworks,
+    "get_charging_networks",
+    "Charging networks",
+    ToolKind::Read,
+    "Charging sessions of a window grouped by charging network (Tesla Supercharger, EVgo, Electrify America, …, \
+     Home, other AC, other DC): per network sessions, kWh, cost, cost per kWh and per session, free sessions, average \
+     and peak power, average SoC start/end and its share of the window's cost and energy, plus a per-bucket series \
+     (last 24 buckets). Money is in the app currency.",
+    stats_schema(),
+    charging_networks
+);
+
+async fn charging_networks(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> {
+    let i: StatsIn = parse(input)?;
+    let car = ctx.car(i.car_id).await?;
+    let bucket = Bucket::parse(i.bucket.as_deref()).ok_or_else(|| ToolError::Invalid("bucket".into()))?;
+    let pool = ctx.pool()?;
+    let rk = db::range_kind(pool).await?;
+    let f = ChargeFilter {
+        car_id: Some(car),
+        from: day_or_iso(i.from.as_deref(), "from")?,
+        to: day_or_iso(i.to.as_deref(), "to")?,
+        ..Default::default()
+    };
+    let all = crate::networks::store::classified(pool, ctx.st.app_db.as_ref(), rk, &f).await?;
+    let mut v =
+        serde_json::to_value(crate::networks::compute_networks(&all, bucket)).map_err(|_| ToolError::Failed("serialization".into()))?;
+    // Stations carry addresses and coordinates: left out (privacy).
+    if let Some(nets) = v.get_mut("networks").and_then(Value::as_array_mut) {
+        for n in nets.iter_mut().filter_map(Value::as_object_mut) {
+            n.remove("stations");
+        }
+    }
+    tail(&mut v, "buckets", 24);
+    Ok(json!({"car_id": car, "currency": ctx.currency, "networks": v}).into())
 }
 
 // ------------------------------------------------------------ heat map

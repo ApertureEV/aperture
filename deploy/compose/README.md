@@ -24,7 +24,7 @@ web UI over the internal network, and only after you sign in. Why each piece is 
 | File | Purpose |
 |---|---|
 | `compose.yml` | the base: `aperture_internal` (`internal: true`), `aperture_egress`, `aperture-egress`, `aperture`, `aperture-db` (Aperture's own Postgres, see [below](#apertures-database)) |
-| `compose.tailscale.yml` + `serve.json` | overlay: Tailscale sidecar (`tailscale serve` → `http://aperture:8080`) |
+| `compose.tailscale.yml` + `serve.json` | overlay: Tailscale sidecar (`tailscale serve` → `http://aperture-app:8080`) |
 | `compose.pangolin.yml` | overlay: Pangolin's `newt` connector |
 | `compose.cloudflare.yml` | overlay: `cloudflared` (Cloudflare Tunnel + Access) |
 | `teslamate.override.yml` | goes into your TeslaMate folder: puts `database` and `mosquitto` on `aperture_internal` |
@@ -46,6 +46,7 @@ TeslaMate keeps running as its own compose project. Aperture is a second project
 # 1. Get the files and fill in the settings
 git clone https://github.com/ApertureEV/aperture.git && cd aperture/deploy/compose
 cp .env.example .env && cp ../../egress-proxy/allowlist.example.toml allowlist.toml
+chmod 644 allowlist.toml   # the egress proxy runs as UID 65532 and must be able to read it (not secret)
 mkdir -p state tiles && sudo chown 65532:65532 state
 # Master key for encryption at rest (docs/SECRETS.md). Back it up separately from state/.
 mkdir -p secrets && docker run --rm ghcr.io/apertureev/aperture keygen > secrets/master.key
@@ -64,6 +65,8 @@ docker compose exec -T database psql -U teslamate teslamate \
   -v pw="'<TESLAMATE_DB_PASS from .env>'" < /path/to/aperture/deploy/sql/aperture-role.sql
 docker compose up -d
 ```
+
+**Tailscale prerequisites:** HTTPS certificates must be enabled for your tailnet (admin console, DNS page, "HTTPS Certificates"), or `tailscale serve` can't issue the `*.ts.net` certificate. **File permissions:** `allowlist.toml` must be readable by UID 65532 (`chmod 644`, it holds no secrets); under a strict umask the proxy fails with `Permission denied` and `aperture` never starts (`aperture-egress is unhealthy`).
 
 Then open `https://aperture.<your-tailnet>.ts.net` (or your Pangolin / Cloudflare hostname). Aperture starts without the
 database and connects on demand once step 3 is done. If you already have a `docker-compose.override.yml` in the TeslaMate folder, merge
@@ -235,8 +238,12 @@ docker compose logs aperture-egress | tail
 #    ts=... event=tunnel decision=allow reason=closed peer=... method=CONNECT host=dcfctracker.com ip=... bytes_up=... bytes_down=... ms=...
 
 # 7. Identity headers are refused from anyone but the access connector (Tailscale / Pangolin)
-$CURL -o /dev/null -w '%{http_code}\n' -H 'Tailscale-User-Login: you@example.com' http://aperture:8080/api/v1/auth/me
+$CURL -o /dev/null -w '%{http_code}\n' -H 'Tailscale-User-Login: you@example.com' http://aperture-app:8080/api/v1/auth/me
 #    expected: 401
+
+# 8. Tailscale overlay only: the sidecar resolves the proxy target to Aperture, not to itself
+docker compose exec aperture-ts nslookup aperture-app          # expected: 172.31.251.x (not the sidecar's own .10)
+docker compose exec aperture-ts wget -qO- http://aperture-app:8080/api/v1/health   # expected: an OK health body
 ```
 
 Also check that nothing on the host itself answers on the internal network: Docker still gives the bridge an

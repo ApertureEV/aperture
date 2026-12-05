@@ -360,7 +360,7 @@ mod tests {
         sorted.sort_unstable();
         assert_eq!(names, sorted);
         for want in [
-            "accept_dcfc_suggestion", "compare_periods", "explain_drive_efficiency", "get_charge_stats", "get_drive_stats",
+            "accept_dcfc_suggestion", "compare_periods", "explain_drive_efficiency", "get_charge_stats", "get_charging_networks", "get_drive_stats",
             "get_heatmap_summary", "get_live_state", "list_cars", "list_dcfc_suggestions", "list_geofences",
             "propose_charge_cost", "propose_departure_plan", "propose_geofence", "search_charges", "search_drives",
             "get_battery_health", "get_vampire_drain", "get_energy_breakdown", "get_savings", "get_cost_savings", "list_trips", "get_recap",

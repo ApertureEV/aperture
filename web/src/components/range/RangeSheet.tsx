@@ -20,7 +20,7 @@ export function RangeSheet({ open, onOpenChange, initial = null }: { open: boole
       <D.Portal>
         <D.Overlay className="fixed inset-0 z-50 bg-black/40" />
         <D.Content
-          className="fixed inset-x-0 bottom-0 z-50 max-h-[92vh] overflow-y-auto rounded-t-[24px] bg-popover px-5 pb-8 pt-3 shadow-pop focus:outline-none md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:max-h-[88vh] md:w-[460px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[24px] md:px-6 md:pt-6"
+          className="fixed inset-x-0 bottom-0 z-50 max-h-[92vh] overflow-y-auto rounded-t-[24px] bg-popover px-5 pb-[calc(env(safe-area-inset-bottom)+2rem)] pt-3 shadow-pop focus:outline-none md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:max-h-[88vh] md:w-[460px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[24px] md:px-6 md:pt-6"
           aria-describedby={undefined}
         >
           <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-sunken md:hidden" aria-hidden />
@@ -46,7 +46,7 @@ export function RangeLauncher() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="group flex w-full items-center gap-4 rounded-xl bg-elev px-5 py-4 text-left transition-colors duration-[250ms] hover:bg-elev-hover"
+        className="group flex w-full items-center gap-4 rounded-xl bg-elev px-4 py-4 text-left sm:px-5 transition-colors duration-[250ms] hover:bg-elev-hover"
         data-testid="range-launcher"
       >
         <span className="grid size-9 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors group-hover:text-accent">

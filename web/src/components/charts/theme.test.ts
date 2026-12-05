@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  areaGradient, avgMarkLine, axis, barSeries, baseOption, bucketAxisLabels, bucketTitle, chartTheme, compactNumber, deltaVsAvg, lineSeries, niceScale, perBucket, tooltipCard, withAlpha, xaxis,
+  areaGradient, avgMarkLine, axis, barSeries, baseOption, bucketAxisLabels, bucketTitle, chartTheme, compactNumber, deltaVsAvg, insideZoom, lineSeries, niceScale, perBucket, tooltipCard, withAlpha, xaxis,
 } from './theme'
 
 const light = chartTheme(false)
@@ -145,5 +145,12 @@ describe('scales and labels', () => {
     expect(html).toContain('448')
     expect(html).toContain('km')
     expect(html).toContain('+12% vs avg')
+  })
+})
+
+describe('insideZoom', () => {
+  it('leaves one-finger drags to the page on touch screens, keeps drag-to-pan with a mouse', () => {
+    expect(insideZoom({ xAxisIndex: [0, 1] }, true)).toEqual({ type: 'inside', moveOnMouseMove: false, preventDefaultMouseMove: false, xAxisIndex: [0, 1] })
+    expect(insideZoom({}, false)).toEqual({ type: 'inside' })
   })
 })

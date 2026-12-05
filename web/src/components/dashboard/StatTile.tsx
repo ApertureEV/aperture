@@ -27,13 +27,13 @@ export function SpecBlock({
   size?: 'md' | 'hero'
   className?: string
 }) {
-  const num = size === 'hero' ? 'text-[40px] sm:text-[48px] lg:text-[60px] leading-none tracking-[-0.035em]' : 'text-[32px] leading-none tracking-[-0.025em]'
+  const num = size === 'hero' ? 'text-[40px] sm:text-[48px] lg:text-[60px] leading-none tracking-[-0.035em]' : 'text-[28px] sm:text-[32px] leading-none tracking-[-0.025em]'
   return (
     <div className={cn('min-w-0', className)} data-reveal>
       {loading ? (
         <Skeleton className={size === 'hero' ? 'h-14 w-32' : 'h-8 w-24'} />
       ) : (
-        <div className="flex items-baseline gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
           {text != null ? (
             <span className={cn('font-semibold tabular', num)}>{text}</span>
           ) : (
@@ -70,7 +70,7 @@ export function StatTile({
   glow?: string
 }) {
   return (
-    <div className={cn('rounded-xl bg-elev px-6 py-5 transition-colors duration-[250ms] hover:bg-elev-hover', className)} data-reveal>
+    <div className={cn('min-w-0 rounded-xl bg-elev p-tile transition-colors duration-[250ms] hover:bg-elev-hover', className)} data-reveal>
       <SpecBlock value={value} format={format} unit={unit} caption={label} loading={loading} />
       {sub ? <div className="mt-0.5 truncate text-[13px] text-subtle">{sub}</div> : null}
     </div>

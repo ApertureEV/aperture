@@ -11,7 +11,7 @@ export function SavingsTiles({ s, loading, units }: { s: Savings | undefined; lo
   const u = units.length
   const incomplete = s != null && !s.ev_cost_complete
   return (
-    <div className="grid grid-cols-2 gap-5 lg:grid-cols-4" data-savings-tiles>
+    <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4" data-savings-tiles>
       <StatTile
         label="Saved vs. gas"
         loading={loading}

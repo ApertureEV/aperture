@@ -26,7 +26,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <AskProvider>
     <div className="flex min-h-full flex-col">
       <header data-noprint className={cn('sticky top-0 z-30 h-[52px] border-b border-line', navGlass)}>
-        <div className="mx-auto grid h-full max-w-[1200px] grid-cols-[1fr_auto] items-center md:grid-cols-[1fr_auto_1fr] gap-4 px-5">
+        <div className="mx-auto grid h-full max-w-[1200px] grid-cols-[1fr_auto] items-center md:grid-cols-[1fr_auto_1fr] gap-4 px-gutter">
           <div className="min-w-0">
             <CarSelector />
           </div>
@@ -70,17 +70,30 @@ export function AppShell({ children }: { children: ReactNode }) {
         <MirrorBanner />
       </div>
 
-      <main className="mx-auto w-full max-w-[1200px] flex-1 px-5 pb-28 pt-8 md:pb-20 md:pt-12">{children}</main>
+      <main className="mx-auto w-full min-w-0 max-w-[1200px] flex-1 px-gutter pb-island pt-8 md:pb-20 md:pt-12">{children}</main>
 
-      {/* Phone tab bar */}
-      <nav className={cn('pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-line md:hidden', navGlass)} aria-label="Main">
-        <div className="grid grid-cols-7">
+      {/* Phone: floating island tab bar (docs/MOBILE.md). The wrapper ignores taps so content beside it stays usable. */}
+      <nav
+        data-noprint
+        data-island-nav
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pb-[calc(env(safe-area-inset-bottom)+var(--island-gap))] md:hidden"
+        aria-label="Main"
+      >
+        <div className={cn('pointer-events-auto mx-auto grid h-[var(--island-h)] max-w-[480px] grid-cols-7 items-stretch gap-0.5 rounded-[30px] border border-line-strong p-1 shadow-[var(--shadow-island)]', navGlass)}>
           {NAV.map((n) => {
             const active = isActive(n.to, 'also' in n ? n.also : [])
             return (
-              <Link key={n.to} to={n.to} className={cn('flex flex-col items-center gap-0.5 pb-1.5 pt-2 text-[10px] font-medium', active ? 'text-accent' : 'text-subtle')}>
-                <n.icon className="size-[22px]" strokeWidth={active ? 2 : 1.6} />
-                {n.short}
+              <Link
+                key={n.to}
+                to={n.to}
+                aria-current={active ? 'page' : undefined}
+                className={cn(
+                  'flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-[24px] text-[10px] font-medium leading-none transition-colors duration-200',
+                  active ? 'bg-sunken/70 text-accent' : 'text-subtle',
+                )}
+              >
+                <n.icon className="size-[22px] shrink-0" strokeWidth={active ? 2 : 1.6} />
+                <span className="max-w-full truncate">{n.short}</span>
               </Link>
             )
           })}
