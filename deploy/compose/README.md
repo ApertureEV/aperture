@@ -24,7 +24,7 @@ web UI over the internal network, and only after you sign in. Why each piece is 
 | File | Purpose |
 |---|---|
 | `compose.yml` | the base: `aperture_internal` (`internal: true`), `aperture_egress`, `aperture-egress`, `aperture`, `aperture-db` (Aperture's own Postgres, see [below](#apertures-database)) |
-| `compose.tailscale.yml` + `serve.json` | overlay: Tailscale sidecar (`tailscale serve` → `http://aperture:8080`) |
+| `compose.tailscale.yml` + `serve.json` | overlay: Tailscale sidecar (`tailscale serve` → `http://aperture-app:8080`) |
 | `compose.pangolin.yml` | overlay: Pangolin's `newt` connector |
 | `compose.cloudflare.yml` | overlay: `cloudflared` (Cloudflare Tunnel + Access) |
 | `teslamate.override.yml` | goes into your TeslaMate folder: puts `database` and `mosquitto` on `aperture_internal` |
@@ -235,8 +235,12 @@ docker compose logs aperture-egress | tail
 #    ts=... event=tunnel decision=allow reason=closed peer=... method=CONNECT host=dcfctracker.com ip=... bytes_up=... bytes_down=... ms=...
 
 # 7. Identity headers are refused from anyone but the access connector (Tailscale / Pangolin)
-$CURL -o /dev/null -w '%{http_code}\n' -H 'Tailscale-User-Login: you@example.com' http://aperture:8080/api/v1/auth/me
+$CURL -o /dev/null -w '%{http_code}\n' -H 'Tailscale-User-Login: you@example.com' http://aperture-app:8080/api/v1/auth/me
 #    expected: 401
+
+# 8. Tailscale overlay only: the sidecar resolves the proxy target to Aperture, not to itself
+docker compose exec aperture-ts nslookup aperture-app          # expected: 172.31.251.x (not the sidecar's own .10)
+docker compose exec aperture-ts wget -qO- http://aperture-app:8080/api/v1/health   # expected: an OK health body
 ```
 
 Also check that nothing on the host itself answers on the internal network: Docker still gives the bridge an

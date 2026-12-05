@@ -162,7 +162,10 @@ services:
       # Optional offline basemap (basemap.pmtiles). Create the folder even if empty.
       - ./tiles:/data/tiles:ro
     networks:
-      aperture_internal: {}    # and nothing else: no internet route
+      aperture_internal:       # and nothing else: no internet route
+        # Access connectors target http://aperture-app:8080. Not "aperture": the Tailscale sidecar's
+        # hostname is "aperture", which would resolve to the sidecar itself (502).
+        aliases: [aperture-app]
 
   # ---- Optional services Aperture talks to (internal only) ----------------------------------
   # ntfy:

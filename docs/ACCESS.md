@@ -34,7 +34,7 @@ The default and most private option. Overlay: [`deploy/compose/compose.tailscale
 3. Open `https://aperture.<your-tailnet>.ts.net`.
 
 The sidecar (`hostname: aperture`) has the fixed address `172.31.251.10` on `aperture_internal` and runs
-`tailscale serve` → `http://aperture:8080` ([`serve.json`](../deploy/compose/serve.json)). Aperture runs with
+`tailscale serve` → `http://aperture-app:8080` ([`serve.json`](../deploy/compose/serve.json)). Aperture runs with
 `APERTURE_TRUSTED_PROXIES=172.31.251.10/32`: it accepts `Tailscale-User-Login` only when the TCP peer is the
 sidecar, and answers 401 to the same header from any other container. In the less isolated
 [`deploy/basic/`](../deploy/basic/README.md) layout, Aperture instead binds `127.0.0.1` inside the sidecar's network
@@ -46,7 +46,7 @@ namespace, so only `tailscale serve` can reach it.
 
 [Pangolin](https://github.com/fosrl/pangolin) is a self-hosted tunnelled reverse proxy with SSO. The `newt`
 connector runs next to Aperture, dials out to your Pangolin server over WireGuard, and forwards each request to
-`http://aperture:8080`. After Pangolin SSO, Pangolin's Badger middleware adds `Remote-User`, `Remote-Email`,
+`http://aperture-app:8080`. After Pangolin SSO, Pangolin's Badger middleware adds `Remote-User`, `Remote-Email`,
 `Remote-Name` and `Remote-Role` headers, and strips any copies the client sent.
 
 Overlay: [`deploy/compose/compose.pangolin.yml`](../deploy/compose/compose.pangolin.yml).
@@ -97,7 +97,7 @@ allowlist.
 
 1. **Tunnel.** In Zero Trust, go to *Networks → Tunnels → Create a tunnel → Cloudflared* and copy the token into
    `deploy/compose/.env` as `TUNNEL_TOKEN`.
-2. **Public hostname.** Add a public hostname to the tunnel: `aperture.example.com` → service `http://aperture:8080`.
+2. **Public hostname.** Add a public hostname to the tunnel: `aperture.example.com` → service `http://aperture-app:8080`.
 3. **Access application.** Go to *Access → Applications → Add an application → Self-hosted* and set the domain to
    `aperture.example.com`. Add an **Allow** policy that includes only you (e.g. *Emails* → `you@example.com`).
 4. **AUD tag and team domain.** Open the application. Under *Additional settings*, copy the **Application Audience
