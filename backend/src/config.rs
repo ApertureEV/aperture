@@ -169,6 +169,8 @@ pub struct Config {
     pub rate_limit: RateLimitConfig,
     /// Where TeslaMate data comes from (`APERTURE_SOURCE`, docs/API.md "Data source").
     pub source: Source,
+    /// RivianMate's Postgres (`APERTURE_RIVIANMATE_DATABASE_URL`), read-only; `None` = not configured.
+    pub rivianmate: Option<RivianMateConfig>,
 }
 
 /// Where Aperture's own tables (the `aperture` schema) live.
@@ -357,6 +359,30 @@ fn parse_tmapi(get: &impl Fn(&str) -> Option<String>) -> anyhow::Result<TmapiCon
         .map_err(|e| anyhow::anyhow!("{}: {}", e.field.env_var(), e.message))
 }
 
+/// A RivianMate database to mirror (Settings → Vehicle Connectivity). Internal network only.
+#[derive(Clone, Debug)]
+pub struct RivianMateConfig {
+    pub opts: PgConnectOptions,
+    /// Host only (no port, user or password), for the internal-address check.
+    pub host: String,
+    /// `host:port/database` for status and logs (never the user or password).
+    pub display: String,
+}
+
+impl RivianMateConfig {
+    /// Parses `postgres://user:password@host:port/database`. The error never echoes the value.
+    pub fn parse(url: &str) -> anyhow::Result<Self> {
+        let opts: PgConnectOptions =
+            url.parse().map_err(|_| anyhow::anyhow!("APERTURE_RIVIANMATE_DATABASE_URL is not a valid postgres URL"))?;
+        let host = opts.get_host().to_string();
+        if host.is_empty() || host.starts_with('/') {
+            bail!("APERTURE_RIVIANMATE_DATABASE_URL must name a host (a Unix socket is not supported)");
+        }
+        let display = format!("{}:{}/{}", host, opts.get_port(), opts.get_database().unwrap_or(""));
+        Ok(Self { opts, host, display })
+    }
+}
+
 /// Per-client rate limits (tower_governor, GCRA). `None` = that limit is off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RateLimitConfig {
@@ -451,6 +477,7 @@ pub const SECRET_VARS: &[&str] = &[
     "MQTT_PASSWORD",
     "TESLAMATEAPI_TOKEN",
     crate::secrets_file::TMAPI_TOKEN,
+    "APERTURE_RIVIANMATE_DATABASE_URL",
     crate::secrets_file::ANTHROPIC_API_KEY,
     crate::secrets_file::OPENAI_API_KEY,
     crate::secrets_file::GEMINI_API_KEY,
@@ -753,6 +780,11 @@ impl Config {
             _ => {}
         }
 
+        let rivianmate = get("APERTURE_RIVIANMATE_DATABASE_URL")
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| RivianMateConfig::parse(v.trim()))
+            .transpose()?;
+
         let master_key_path = crate::vault::configured_path(raw);
         let master_key = crate::vault::MasterKey::load_configured(&master_key_path, &state_dir)
             .map_err(|e| anyhow::anyhow!("master key {}: {e}", master_key_path.display()))?
@@ -791,6 +823,7 @@ impl Config {
             view_only,
             rate_limit,
             source,
+            rivianmate,
         })
     }
 
