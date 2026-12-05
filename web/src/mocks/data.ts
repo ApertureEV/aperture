@@ -59,6 +59,34 @@ export const car: Car = {
   label: 'Demo',
 }
 
+/**
+ * Second demo car (multi-vehicle / garage, #55): "Juniper", a Model Y nicknamed "Jim's". Its drives and
+ * charges are a seeded ~50% subset of car 1's, scaled x0.85, with ids offset by CAR2_OFFSET (see fill()).
+ * Only the core per-car endpoints (state, summary, drives, charges, stats, details) are car-aware; the
+ * other per-car mock endpoints (insights, heatmap, parking, range, ...) answer car 2 with car 1's data.
+ */
+export const CAR2_OFFSET = 100_000
+export const CAR2_SCALE = 0.85
+export const car2: Car = {
+  id: 2,
+  name: 'Juniper',
+  model: 'Y',
+  trim_badging: null,
+  vin: '***********000001',
+  efficiency: 0.153,
+  exterior_color: null,
+  wheel_type: null,
+  free_supercharging: false,
+  battery_capacity_kwh: 75,
+  source: 'teslamate',
+  nickname: "Jim's",
+  note: 'Weekday commuter, shared with the team',
+  label: "Jim's",
+}
+/** The cars GET /cars returns (mutable: PUT /cars/:id/profile edits them in place). */
+export const cars: Car[] = [car, car2]
+export const carById = (id: number): Car | undefined => cars.find((c) => c.id === id)
+
 export const settings: Settings = {
   teslamate: { unit_of_length: 'mi', unit_of_temperature: 'F', preferred_range: 'rated', language: 'en' },
   app: { currency: 'USD', heatmap_default_resolution: 9, theme: 'light' },
@@ -94,6 +122,13 @@ interface ChargeRec {
 }
 export const drives: DriveRec[] = []
 export const charges: ChargeRec[] = []
+/** Car 2's records (ids offset by CAR2_OFFSET). */
+export const drives2: DriveRec[] = []
+export const charges2: ChargeRec[] = []
+export const drivesOf = (carId: number): DriveRec[] => (carId === 2 ? drives2 : drives)
+export const chargesOf = (carId: number): ChargeRec[] => (carId === 2 ? charges2 : charges)
+/** Car 2's odometer: the same trips scaled down. */
+export const odometerOf = (carId: number): number => (carId === 2 ? round(lastState.odometer_km * CAR2_SCALE, 1) : round(lastState.odometer_km, 1))
 /** Dataset places by id ("home", UT, businesses, Superchargers, trip destinations). */
 export const places = new Map<string, RawPlace>()
 
@@ -150,6 +185,7 @@ function fill(ds: Dataset) {
     wheel_type: m.car.wheel_type,
     free_supercharging: m.car.free_supercharging,
     battery_capacity_kwh: m.car.battery_capacity_kwh,
+    label: car.nickname ?? m.car.name ?? `Car ${car.id}`,
   })
   if (m.settings?.unit_of_length) settings.teslamate.unit_of_length = m.settings.unit_of_length
   if (m.settings?.unit_of_temperature) settings.teslamate.unit_of_temperature = m.settings.unit_of_temperature
@@ -215,6 +251,34 @@ function fill(ds: Dataset) {
   }
   drives.sort((a, b) => a.summary.id - b.summary.id)
   charges.sort((a, b) => a.summary.id - b.summary.id)
+
+  // Car 2: a deterministic ~50% subset of car 1's records, scaled down (see CAR2_OFFSET).
+  const pick = mulberry32(55)
+  const scale = (v: number | null) => (v == null ? null : round(v * CAR2_SCALE))
+  drives2.length = 0
+  charges2.length = 0
+  for (const d of drives) {
+    if (pick() >= 0.5) continue
+    const s = d.summary
+    drives2.push({
+      ...d,
+      summary: { ...s, id: s.id + CAR2_OFFSET, car_id: car2.id, distance_km: scale(s.distance_km), energy_kwh: scale(s.energy_kwh) },
+      startOdometerKm: round(d.startOdometerKm * CAR2_SCALE, 1),
+      endOdometerKm: round(d.endOdometerKm * CAR2_SCALE, 1),
+    })
+  }
+  for (const c of charges) {
+    if (pick() >= 0.5) continue
+    const s = c.summary
+    charges2.push({
+      ...c,
+      summary: {
+        ...s, id: s.id + CAR2_OFFSET, car_id: car2.id,
+        energy_added_kwh: scale(s.energy_added_kwh), energy_used_kwh: scale(s.energy_used_kwh), cost: scale(s.cost),
+        price_suggestion: null, tesla_bill: null,
+      },
+    })
+  }
 
   // Where the live simulation starts: after the last drive or charge.
   const ld = drives.at(-1)
@@ -328,15 +392,17 @@ export function refreshGeofenceStats() {
 }
 
 // ---------------------------------------------------------------- drive paths and charge samples (per month, on demand)
-const driveById = (id: number) => drives[id - 1]?.summary.id === id ? drives[id - 1] : drives.find((d) => d.summary.id === id)
-const chargeById = (id: number) => charges[id - 1]?.summary.id === id ? charges[id - 1] : charges.find((c) => c.summary.id === id)
+const driveById = (id: number) => (id > CAR2_OFFSET ? drives2.find((d) => d.summary.id === id) : drives[id - 1]?.summary.id === id ? drives[id - 1] : drives.find((d) => d.summary.id === id))
+const chargeById = (id: number) => (id > CAR2_OFFSET ? charges2.find((c) => c.summary.id === id) : charges[id - 1]?.summary.id === id ? charges[id - 1] : charges.find((c) => c.summary.id === id))
+/** Dataset (car 1) id behind a record id: car 2 reuses car 1's paths and samples. */
+const baseId = (id: number) => (id > CAR2_OFFSET ? id - CAR2_OFFSET : id)
 
 /** A drive's recorded path (loads its month file once). */
 export async function drivePath(id: number): Promise<PathPoint[]> {
   const rec = driveById(id)
   if (!rec) return []
   const paths = await monthPaths(DS, rec.month)
-  return paths.get(id) ?? []
+  return paths.get(baseId(id)) ?? []
 }
 
 export async function driveDetail(id: number): Promise<DriveDetail | null> {
@@ -349,7 +415,7 @@ export async function chargeSamples(id: number): Promise<ChargePoint[]> {
   const rec = chargeById(id)
   if (!rec) return []
   const all = await monthSamples(DS, rec.month)
-  return all.get(id) ?? []
+  return all.get(baseId(id)) ?? []
 }
 
 export async function chargeDetail(id: number): Promise<ChargeDetail | null> {
@@ -568,4 +634,49 @@ export function liveStateAt(now = Date.now()): LiveState {
   st.est_battery_range_km = round(soc * RATED_KM_PER_PCT * 0.86, 1)
   if (now < controlOverride.until) Object.assign(st, controlOverride.patch)
   return st
+}
+
+/** Live state of any mock car. Car 2 ("Juniper") is parked at Home, asleep, ~72% charged, not plugged in. */
+export function liveStateOf(carId: number, now = Date.now()): LiveState {
+  const base = liveStateAt(now)
+  if (carId !== car2.id) return base
+  const soc = 72
+  const home = homePlace()
+  return {
+    ...base,
+    car_id: car2.id,
+    display_name: car2.name,
+    state: 'asleep',
+    since: new Date(T0 - 3 * 3_600_000).toISOString(),
+    latitude: home.lat,
+    longitude: home.lon,
+    geofence: home.geofence?.name ?? null,
+    shift_state: 'P',
+    speed: 0,
+    power: 0,
+    odometer: odometerOf(car2.id),
+    battery_level: soc,
+    usable_battery_level: soc - 1,
+    rated_battery_range_km: round(soc * RATED_KM_PER_PCT, 1),
+    ideal_battery_range_km: round(soc * RATED_KM_PER_PCT * 1.04, 1),
+    est_battery_range_km: round(soc * RATED_KM_PER_PCT * 0.86, 1),
+    plugged_in: false,
+    charge_port_door_open: false,
+    charge_energy_added: null,
+    charger_power: 0,
+    charger_voltage: 0,
+    charger_actual_current: 0,
+    charger_phases: null,
+    time_to_full_charge: null,
+    scheduled_charging_start_time: null,
+    is_user_present: false,
+    is_climate_on: false,
+    is_preconditioning: false,
+    active_route_destination: null,
+    active_route_minutes_to_arrival: null,
+    active_route_miles_to_arrival: null,
+    active_route_km_to_arrival: null,
+    active_route_energy_at_arrival: null,
+    active_route_traffic_minutes_delay: null,
+  }
 }

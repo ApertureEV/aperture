@@ -6,7 +6,7 @@ import type {
   ChargeSummary, DriveFsd, EgressStatus, FleetProviderId, FleetProviderInfo, FleetSecretView, FsdDrive, FsdMonth, FsdSegment, FsdSummary, PathPoint,
   TeslaBillBrief, TeslaChargingSession, TeslaFleetSettings, TeslaFleetSettingsInput, TeslaFleetStatus, TeslaSessionStatus, TeslaSyncResult,
 } from '@/api/types'
-import { car, charges, drivePath, drives, DS, haversineKm, mulberry32, NOW } from './data'
+import { car, carById, charges, drivePath, drives, DS, haversineKm, mulberry32, NOW } from './data'
 import { mockInternet, mockUltraLocked } from './control'
 
 const API_PATH = API_BASE
@@ -481,7 +481,7 @@ export const makeFleetHandlers = (API = API_PATH) => [
   }),
   http.get(`${API}/cars/:id/insights/fsd`, async ({ params, request }) => {
     await latency()
-    if (Number(params.id) !== car.id) return err(404, 'not_found', 'Car not found')
+    if (!carById(Number(params.id))) return err(404, 'not_found', 'Car not found')
     const url = new URL(request.url)
     const f = url.searchParams.get('from')
     const t = url.searchParams.get('to')

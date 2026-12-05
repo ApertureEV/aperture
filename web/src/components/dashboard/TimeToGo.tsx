@@ -192,7 +192,7 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
   // Car control: only when the server has it enabled and allows set_scheduled_departure.
   const cc = useCarControl()
   const canDepart = cc.enabled && cc.commands.includes('set_scheduled_departure')
-  const departure = useCommandFlow(car?.id, car?.name ?? undefined)
+  const departure = useCommandFlow(car?.id, car?.label ?? undefined)
   // View-only mode: the plan is shown, its controls are disabled and there is nothing to save.
   const viewOnly = useViewOnly()
 
@@ -351,7 +351,7 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
         </div>
         {save.isError ? <div className="text-xs text-danger sm:col-span-2">{(save.error as Error).message}</div> : null}
       </div>
-      <SmartChargingSection carId={car?.id} carName={car?.name ?? undefined} />
+      <SmartChargingSection carId={car?.id} carName={car?.label ?? undefined} />
       </ViewOnlyFieldset>
       {departure.sheet}
     </div>

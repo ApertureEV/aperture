@@ -4,7 +4,7 @@ import { API_BASE } from '@/api/client'
 import { aiEgress, aiHandlers } from './ai'
 import { cellToLatLng, latLngToCell } from 'h3-js'
 import type {
-  AppSettings, Bucket, EgressStatus, CarCommandName, CarSummary, CommandLogEntry, CommandParams, CommandResult, LiveState, ChargeStats, ChargeSummary, DcfcSettingsInput, DcfcStatus, DeparturePlan, DriveStats,
+  AppSettings, EgressStatus, CarCommandName, CarSummary, CommandLogEntry, CommandParams, CommandResult, LiveState, ChargeSummary, DcfcSettingsInput, DcfcStatus, DeparturePlan,
   DriveSummary, Geofence, GeofenceImpact, GeofenceInput, GeofenceTariff, HeatCell, Heatmap, LiveEvent, Page, RateSchedule, RecalcResult, SecurityPatch, TariffPreview,
 } from '@/api/types'
 import { hoursByRate, validateSchedule } from '@/lib/tariff'
@@ -18,11 +18,13 @@ import { rangeHandlers } from './range'
 import { fleetHandlers, mockEgress } from './fleet'
 import { MOCK_TMAPI_HOST, mirrorHandlers, mockSource } from './mirror'
 import {
-  car, charges, chargeDetail, chargeSamples, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, DS, ensureReplay, geofences, allocGeofenceId,
-  haversineKm, liveStateAt, mockPhase, odometerKm, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
+  car, cars, carById, chargesOf, drivesOf, liveStateOf, odometerOf, charges, chargeDetail, chargeSamples, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, DS, ensureReplay, geofences, allocGeofenceId,
+  haversineKm, liveStateAt, mockPhase, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
 } from './data'
 import { monthHeat, monthSpan } from './dataset'
-import { bucketStart, chargingNetworks, networkCurve } from './networks'
+import { chargeStats, driveStats, inRange, parseBucket, range, summaryParts } from './stats'
+import { makeGarageHandlers } from './garage'
+import { chargingNetworks, networkCurve } from './networks'
 
 const API = API_BASE
 
@@ -47,18 +49,9 @@ function csrf(request: Request) {
   return request.headers.get('X-Aperture') === '1' ? null : err(403, 'csrf', 'Missing X-Aperture header')
 }
 function carGuard(id: string | readonly string[] | undefined) {
-  return Number(id) === car.id ? null : err(404, 'not_found', 'Car not found')
+  return carById(Number(id)) ? null : err(404, 'not_found', 'Car not found')
 }
 
-function range(url: URL): { from: number; to: number } {
-  const f = url.searchParams.get('from')
-  const t = url.searchParams.get('to')
-  return { from: f ? Date.parse(f) : -Infinity, to: t ? Date.parse(t) : Infinity }
-}
-const inRange = (iso: string, r: { from: number; to: number }) => {
-  const t = Date.parse(iso)
-  return t >= r.from && t < r.to
-}
 
 function paginate<T>(items: T[], url: URL): Page<T> {
   const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? 50) || 50))
@@ -76,158 +69,16 @@ function paginate<T>(items: T[], url: URL): Page<T> {
   return { items: slice, next_cursor: next }
 }
 
-const parseBucket = (v: string | null): Bucket => (v === 'day' || v === 'week' || v === 'year' ? v : 'month')
-const sumOrNull = (xs: (number | null)[]) => {
-  const known = xs.filter((x): x is number => x != null)
-  return known.length ? round(known.reduce((a, b) => a + b, 0)) : null
+const driveList = (carId: number) => [...drivesOf(carId)].reverse().map((d) => d.summary)
+const chargeList = (carId: number) => [...chargesOf(carId)].reverse().map((c) => c.summary)
+
+
+function summary(carId: number): CarSummary {
+  const ds = drivesOf(carId).map((d) => d.summary)
+  const cs = chargesOf(carId).map((c) => c.summary)
+  return { car_id: carId, odometer_km: odometerOf(carId), ...summaryParts(ds, cs), last_drive: ds.at(-1) ?? null, last_charge: cs.at(-1) ?? null }
 }
 
-const driveList = () => [...drives].reverse().map((d) => d.summary)
-const chargeList = () => [...charges].reverse().map((c) => c.summary)
-
-// ---------------------------------------------------------------- stats
-function driveStats(list: DriveSummary[], bucket: Bucket): DriveStats {
-  const dist = list.reduce((a, d) => a + (d.distance_km ?? 0), 0)
-  const energy = list.reduce((a, d) => a + (d.energy_kwh ?? 0), 0)
-  const dur = list.reduce((a, d) => a + (d.duration_min ?? 0), 0)
-  const buckets = new Map<string, DriveStats['buckets'][number]>()
-  for (const d of [...list].sort((a, b) => a.start_date.localeCompare(b.start_date))) {
-    const k = bucketStart(d.start_date, bucket)
-    const b = buckets.get(k) ?? { start: k, drives: 0, distance_km: 0, duration_min: 0, energy_kwh: 0, efficiency_wh_km: null }
-    b.drives++
-    b.distance_km += d.distance_km ?? 0
-    b.duration_min += d.duration_min ?? 0
-    b.energy_kwh += d.energy_kwh ?? 0
-    buckets.set(k, b)
-  }
-  for (const b of buckets.values()) {
-    b.efficiency_wh_km = b.distance_km > 0 ? round((b.energy_kwh * 1000) / b.distance_km, 1) : null
-    b.distance_km = round(b.distance_km, 1)
-    b.energy_kwh = round(b.energy_kwh, 2)
-  }
-  const group = (key: (d: DriveSummary) => number | null) => {
-    const m = new Map<number, { e: number; km: number }>()
-    for (const d of list) {
-      const k = key(d)
-      if (k == null || !d.distance_km) continue
-      const g = m.get(k) ?? { e: 0, km: 0 }
-      g.e += d.energy_kwh ?? 0
-      g.km += d.distance_km
-      m.set(k, g)
-    }
-    return [...m.entries()].sort((a, b) => a[0] - b[0]).filter(([, g]) => g.km > 0)
-  }
-  return {
-    totals: {
-      drives: list.length,
-      distance_km: round(dist, 1),
-      duration_min: dur,
-      energy_kwh: round(energy, 2),
-      efficiency_wh_km: dist > 0 ? round((energy * 1000) / dist, 1) : null,
-      speed_max: list.length ? Math.max(...list.map((d) => d.speed_max ?? 0)) : null,
-      avg_speed_kmh: dur > 0 ? round(dist / (dur / 60), 1) : null,
-    },
-    buckets: [...buckets.values()],
-    efficiency_by_temp: group((d) => (d.outside_temp_avg == null ? null : Math.floor(d.outside_temp_avg / 5) * 5)).map(([k, g]) => ({
-      temp_c: k, efficiency_wh_km: round((g.e * 1000) / g.km, 1), distance_km: round(g.km, 1),
-    })),
-    efficiency_by_speed: group((d) => (d.duration_min ? Math.floor((d.distance_km ?? 0) / (d.duration_min / 60) / 10) * 10 : null)).map(([k, g]) => ({
-      speed_kmh: k, efficiency_wh_km: round((g.e * 1000) / g.km, 1), distance_km: round(g.km, 1),
-    })),
-  }
-}
-
-function chargeStats(list: ChargeSummary[], bucket: Bucket): ChargeStats {
-  const added = list.reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0)
-  const used = list.reduce((a, c) => a + (c.energy_used_kwh ?? 0), 0)
-  const cost = sumOrNull(list.map((c) => c.cost))
-  const costedKwh = list.filter((c) => c.cost != null).reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0)
-  const buckets = new Map<string, ChargeStats['buckets'][number]>()
-  for (const c of [...list].sort((a, b) => a.start_date.localeCompare(b.start_date))) {
-    const k = bucketStart(c.start_date, bucket)
-    const b = buckets.get(k) ?? { start: k, sessions: 0, energy_added_kwh: 0, cost: null, ac_kwh: 0, dc_kwh: 0 }
-    b.sessions++
-    b.energy_added_kwh = round(b.energy_added_kwh + (c.energy_added_kwh ?? 0))
-    if (c.cost != null) b.cost = round((b.cost ?? 0) + c.cost)
-    if (c.kind === 'dc') b.dc_kwh = round(b.dc_kwh + (c.energy_added_kwh ?? 0))
-    else b.ac_kwh = round(b.ac_kwh + (c.energy_added_kwh ?? 0))
-    buckets.set(k, b)
-  }
-  const locs = new Map<string, ChargeStats['by_location'][number]>()
-  for (const c of list) {
-    const name = c.place.geofence_name ?? c.place.address ?? 'Unknown'
-    const k = c.place.geofence_id != null ? `g${c.place.geofence_id}` : `a${name}`
-    const l = locs.get(k) ?? { geofence_id: c.place.geofence_id, name, sessions: 0, energy_added_kwh: 0, cost: null, cost_per_kwh: null }
-    l.sessions++
-    l.energy_added_kwh = round(l.energy_added_kwh + (c.energy_added_kwh ?? 0))
-    if (c.cost != null) l.cost = round((l.cost ?? 0) + c.cost)
-    locs.set(k, l)
-  }
-  for (const l of locs.values()) l.cost_per_kwh = l.cost != null && l.energy_added_kwh > 0 ? round(l.cost / l.energy_added_kwh, 3) : null
-  const hist = (key: (c: ChargeSummary) => number | null) => {
-    const counts = new Map<number, number>()
-    for (let s = 0; s <= 100; s += 10) counts.set(s, 0)
-    for (const c of list) {
-      const v = key(c)
-      if (v == null) continue
-      const b = Math.min(100, Math.floor(v / 10) * 10)
-      counts.set(b, (counts.get(b) ?? 0) + 1)
-    }
-    return [...counts.entries()].map(([soc, count]) => ({ soc, count }))
-  }
-  return {
-    totals: {
-      sessions: list.length,
-      energy_added_kwh: round(added),
-      energy_used_kwh: round(used),
-      cost,
-      avg_cost_per_kwh: cost != null && costedKwh > 0 ? round(cost / costedKwh, 3) : null,
-      charger_efficiency: used > 0 ? round(added / used, 3) : null,
-      duration_min: list.reduce((a, c) => a + (c.duration_min ?? 0), 0),
-      ac_kwh: round(list.filter((c) => c.kind !== 'dc').reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0)),
-      dc_kwh: round(list.filter((c) => c.kind === 'dc').reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0)),
-      free_kwh: round(list.filter((c) => c.cost === 0).reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0)),
-    },
-    buckets: [...buckets.values()],
-    by_location: [...locs.values()].sort((a, b) => b.energy_added_kwh - a.energy_added_kwh).slice(0, 15),
-    soc_start_histogram: hist((c) => c.start_battery_level),
-    soc_end_histogram: hist((c) => c.end_battery_level),
-  }
-}
-
-function summary(): CarSummary {
-  const ds = drives.map((d) => d.summary)
-  const cs = charges.map((c) => c.summary)
-  const since = Date.now() - 30 * 86_400_000
-  const d30 = ds.filter((d) => Date.parse(d.start_date) >= since)
-  const c30 = cs.filter((c) => Date.parse(c.start_date) >= since)
-  const dist = ds.reduce((a, d) => a + (d.distance_km ?? 0), 0)
-  const used = ds.reduce((a, d) => a + (d.energy_kwh ?? 0), 0)
-  const dist30 = d30.reduce((a, d) => a + (d.distance_km ?? 0), 0)
-  const used30 = d30.reduce((a, d) => a + (d.energy_kwh ?? 0), 0)
-  return {
-    car_id: car.id,
-    odometer_km: odometerKm(),
-    lifetime: {
-      distance_km: round(dist, 1),
-      drives: ds.length,
-      energy_used_kwh: round(used, 1),
-      charges: cs.length,
-      energy_added_kwh: round(cs.reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0), 1),
-      cost: sumOrNull(cs.map((c) => c.cost)),
-      efficiency_wh_km: dist > 0 ? round((used * 1000) / dist, 1) : null,
-    },
-    last_30d: {
-      distance_km: round(dist30, 1),
-      drives: d30.length,
-      energy_added_kwh: round(c30.reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0), 1),
-      cost: sumOrNull(c30.map((c) => c.cost)),
-      efficiency_wh_km: dist30 > 0 ? round((used30 * 1000) / dist30, 1) : null,
-    },
-    last_drive: ds.at(-1) ?? null,
-    last_charge: cs.at(-1) ?? null,
-  }
-}
 
 // ---------------------------------------------------------------- heatmap
 // Whole dataset months inside the range come from the precomputed monthly H3 aggregates; partly
@@ -534,16 +385,16 @@ export const handlers = [
 
   http.get(`${API}/cars`, async () => {
     await latency()
-    return HttpResponse.json([car])
+    return HttpResponse.json(cars)
   }),
   http.get(`${API}/cars/:id/state`, async ({ params }) => {
     await latency()
     if (mockPhase() === 'driving' || mockPhase() === 'navigating') await ensureReplay()
-    return carGuard(params.id) ?? HttpResponse.json(liveStateAt())
+    return carGuard(params.id) ?? HttpResponse.json(liveStateOf(Number(params.id)))
   }),
   http.get(`${API}/cars/:id/summary`, async ({ params }) => {
     await latency()
-    return carGuard(params.id) ?? HttpResponse.json(summary())
+    return carGuard(params.id) ?? HttpResponse.json(summary(Number(params.id)))
   }),
   http.get(`${API}/cars/:id/departure`, async ({ params }) => {
     await latency()
@@ -687,7 +538,7 @@ export const handlers = [
     if (g) return g
     const url = new URL(request.url)
     const r = range(url)
-    return HttpResponse.json(driveStats(drives.map((d) => d.summary).filter((d) => inRange(d.start_date, r)), parseBucket(url.searchParams.get('bucket'))))
+    return HttpResponse.json(driveStats(drivesOf(Number(params.id)).map((d) => d.summary).filter((d) => inRange(d.start_date, r)), parseBucket(url.searchParams.get('bucket'))))
   }),
   http.get(`${API}/cars/:id/drives`, async ({ params, request }) => {
     await latency()
@@ -696,7 +547,7 @@ export const handlers = [
     const url = new URL(request.url)
     const r = range(url)
     const gid = url.searchParams.get('geofence_id')
-    const list = driveList().filter(
+    const list = driveList(Number(params.id)).filter(
       (d) => inRange(d.start_date, r) && (gid == null || d.start.geofence_id === Number(gid) || d.end.geofence_id === Number(gid)),
     )
     return HttpResponse.json(paginate(list, url))
@@ -713,7 +564,7 @@ export const handlers = [
     if (g) return g
     const url = new URL(request.url)
     const r = range(url)
-    return HttpResponse.json(chargeStats(charges.map((c) => c.summary).filter((c) => inRange(c.start_date, r)), parseBucket(url.searchParams.get('bucket'))))
+    return HttpResponse.json(chargeStats(chargesOf(Number(params.id)).map((c) => c.summary).filter((c) => inRange(c.start_date, r)), parseBucket(url.searchParams.get('bucket'))))
   }),
   http.get(`${API}/cars/:id/charges/networks`, async ({ params, request }) => {
     await latency()
@@ -721,7 +572,7 @@ export const handlers = [
     if (g) return g
     const url = new URL(request.url)
     const r = range(url)
-    return HttpResponse.json(chargingNetworks(charges.map((c) => c.summary).filter((c) => inRange(c.start_date, r)), parseBucket(url.searchParams.get('bucket'))))
+    return HttpResponse.json(chargingNetworks(chargesOf(Number(params.id)).map((c) => c.summary).filter((c) => inRange(c.start_date, r)), parseBucket(url.searchParams.get('bucket'))))
   }),
   http.get(`${API}/cars/:id/charges/networks/:key/curve`, async ({ params, request }) => {
     await latency()
@@ -730,7 +581,7 @@ export const handlers = [
     const key = String(params.key)
     if (!/^[a-z0-9_]{1,40}$/.test(key)) return err(400, 'bad_request', 'invalid network key')
     const r = range(new URL(request.url))
-    const list = charges.map((c) => c.summary).filter((c) => c.network?.key === key && inRange(c.start_date, r))
+    const list = chargesOf(Number(params.id)).map((c) => c.summary).filter((c) => c.network?.key === key && inRange(c.start_date, r))
     const samples = new Map(await Promise.all(list.map(async (c) => [c.id, await chargeSamples(c.id)] as const)))
     return HttpResponse.json(networkCurve(key, list, samples))
   }),
@@ -743,7 +594,7 @@ export const handlers = [
     const gid = url.searchParams.get('geofence_id')
     const kind = url.searchParams.get('kind')
     const network = url.searchParams.get('network')
-    const list = chargeList().filter(
+    const list = chargeList(Number(params.id)).filter(
       (c) =>
         inRange(c.start_date, r) && (gid == null || c.place.geofence_id === Number(gid)) && (kind == null || c.kind === kind) && (network == null || c.network?.key === network),
     )
@@ -1019,6 +870,7 @@ export const handlers = [
     return res instanceof Response ? res : HttpResponse.json(res)
   }),
 
+  ...makeGarageHandlers(API),
   ...insightHandlers,
   ...vehicleHandlers,
   ...rangeHandlers,

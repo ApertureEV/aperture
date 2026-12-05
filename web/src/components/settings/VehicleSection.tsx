@@ -1,9 +1,11 @@
 import { useState } from 'react'
-import { useUpdateVehicle, useUpdateVehicleSettings, useVehicle, useVehicleSettings } from '@/api/queries'
+import { useUpdateCarProfile, useUpdateVehicle, useUpdateVehicleSettings, useVehicle, useVehicleSettings } from '@/api/queries'
 import { useApp } from '@/hooks/app'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { ViewOnlyFieldset } from '@/components/common/ViewOnly'
+import type { Car } from '@/api/types'
 import { ErrorState } from '@/components/ui/states'
 import { shortDate } from '@/lib/format'
 import { validDeliveryDate } from '@/lib/vehicle'
@@ -24,9 +26,10 @@ export function VehicleSection({ part = 'all' }: { part?: Part }) {
     <>
       {main ? (
         <SettingsGroup footer="Decoded on this server from the VIN. The full VIN never leaves the backend unmasked.">
-          <NavRow sid="vehicle.profile" to="/insights/vehicle" icon="car" label="Vehicle profile" detail={car?.name ?? 'Specs, battery, warranty'} />
+          <NavRow sid="vehicle.profile" to="/insights/vehicle" icon="car" label="Vehicle profile" detail={car?.label ?? 'Specs, battery, warranty'} />
         </SettingsGroup>
       ) : null}
+      {main && car ? <ProfileGroup key={car.id} car={car} /> : null}
       <SettingsGroup
         id="vehicle"
         data-vehicle-settings
@@ -69,6 +72,37 @@ export function VehicleSection({ part = 'all' }: { part?: Part }) {
         )}
       </SettingsGroup>
     </>
+  )
+}
+
+/** Nickname and note of the current car (Aperture-owned, never written to TeslaMate); saved on blur. */
+function ProfileGroup({ car }: { car: Car }) {
+  const save = useUpdateCarProfile()
+  const [nickname, setNickname] = useState(car.nickname ?? '')
+  const [note, setNote] = useState(car.note ?? '')
+  const dirty = nickname.trim() !== (car.nickname ?? '') || note.trim() !== (car.note ?? '')
+  const tooLong = nickname.trim().length > 40 || note.trim().length > 500
+  const commit = () => {
+    if (!dirty || tooLong) return
+    save.mutate({ id: car.id, body: { nickname: nickname.trim() || null, note: note.trim() || null } })
+  }
+  return (
+    <SettingsGroup
+      id="vehicle-profile"
+      title="Nickname & note"
+      action={<SaveState pending={save.isPending} success={save.isSuccess && !dirty} />}
+      footer="Shown in the car picker and on the All vehicles page. Stored in Aperture only; TeslaMate is never changed."
+    >
+      <ViewOnlyFieldset className="divide-y divide-line">
+        <SettingsRow sid="vehicle.nickname" label="Nickname" hint={`Up to 40 characters. Replaces “${car.name ?? `Car ${car.id}`}” in Aperture.`}>
+          <Input aria-label="Nickname" value={nickname} maxLength={40} placeholder={car.name ?? `Car ${car.id}`} onChange={(e) => setNickname(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && commit()} className="h-9 sm:w-64" />
+        </SettingsRow>
+        <SettingsRow sid="vehicle.note" label="Note" hint="Up to 500 characters, e.g. “Lease ends 2027-06”.">
+          <Input aria-label="Note" value={note} maxLength={500} placeholder="Add a note" onChange={(e) => setNote(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && commit()} className="h-9 sm:w-64" />
+        </SettingsRow>
+      </ViewOnlyFieldset>
+      {save.isError ? <div className="px-4 py-2 text-xs text-danger">{(save.error as Error).message}</div> : null}
+    </SettingsGroup>
   )
 }
 

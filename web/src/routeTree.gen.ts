@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as GarageRouteImport } from './routes/garage'
 import { Route as GeofencesRouteImport } from './routes/geofences'
 import { Route as InsightsRouteImport } from './routes/insights'
 import { Route as LoginRouteImport } from './routes/login'
@@ -35,6 +36,11 @@ import { Route as SettingsSectionAdvancedRouteImport } from './routes/settings/$
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GarageRoute = GarageRouteImport.update({
+  id: '/garage',
+  path: '/garage',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GeofencesRoute = GeofencesRouteImport.update({
@@ -145,6 +151,7 @@ const SettingsSectionAdvancedRoute = SettingsSectionAdvancedRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/garage': typeof GarageRoute
   '/geofences': typeof GeofencesRoute
   '/insights': typeof InsightsRouteWithChildren
   '/login': typeof LoginRoute
@@ -169,6 +176,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/garage': typeof GarageRoute
   '/geofences': typeof GeofencesRoute
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
@@ -193,6 +201,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/garage': typeof GarageRoute
   '/geofences': typeof GeofencesRoute
   '/insights': typeof InsightsRouteWithChildren
   '/login': typeof LoginRoute
@@ -219,6 +228,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/garage'
     | '/geofences'
     | '/insights'
     | '/login'
@@ -243,6 +253,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/garage'
     | '/geofences'
     | '/login'
     | '/map'
@@ -266,6 +277,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/garage'
     | '/geofences'
     | '/insights'
     | '/login'
@@ -291,6 +303,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  GarageRoute: typeof GarageRoute
   GeofencesRoute: typeof GeofencesRoute
   InsightsRoute: typeof InsightsRouteWithChildren
   LoginRoute: typeof LoginRoute
@@ -313,6 +326,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/garage': {
+      id: '/garage'
+      path: '/garage'
+      fullPath: '/garage'
+      preLoaderRoute: typeof GarageRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/geofences': {
@@ -493,6 +513,7 @@ const InsightsRouteWithChildren = InsightsRoute._addFileChildren(
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  GarageRoute: GarageRoute,
   GeofencesRoute: GeofencesRoute,
   InsightsRoute: InsightsRouteWithChildren,
   LoginRoute: LoginRoute,
