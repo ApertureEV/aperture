@@ -10,7 +10,8 @@ name: ai-review
 # - `pull_request` (not pull_request_target): fork PRs get no OIDC/secrets, so they are skipped.
 # - Runs only for the maintainer's PRs (Dependabot's token is read-only, so it cannot post reviews).
 # - The model only sees the diff as text: no tools, no repo access, no code execution.
-# - Fails closed: truncated diff, malformed reply or any error means no approval.
+# - Fails closed: truncated diff, malformed reply or any error means no approval. Generated demo
+#   data under web/src/mocks/datasets/ is not sent (listed by name instead); gitleaks still scans it.
 # - Only the exact reviewed commit is approved.
 # - Diffs are sent to the Anthropic API from CI only; the app/backend never calls it (egress policy).
 on:
@@ -67,6 +68,14 @@ jobs:
 
           repo = os.environ["GITHUB_REPOSITORY"]
           diff = sh("gh", "pr", "diff", os.environ["PR"], "--repo", repo)
+          # Generated demo data (written by tools/demo-gen, whose code IS reviewed) is left out: its
+          # minified JSON runs to megabytes and would truncate every dataset PR. gitleaks still scans it.
+          GENERATED = ("web/src/mocks/datasets/",)
+          kept, skipped = [], []
+          for block in ("\n" + diff).split("\ndiff --git ")[1:]:
+              path = block.split(" b/", 1)[-1].split("\n", 1)[0]
+              (skipped if path.startswith(GENERATED) else kept).append((path, "diff --git " + block))
+          diff = "\n".join(b for _, b in kept)
           LIMIT = 150_000
           truncated = len(diff) > LIMIT
           diff = diff[:LIMIT]
@@ -94,7 +103,9 @@ jobs:
                     "the Anthropic API or GitHub are expected and are not egress violations. Skip style nits. Reply with ONLY a JSON object: "
                     '{"verdict":"approve"|"reject","summary":"one short paragraph","findings":[{"file":"path","issue":"what and why"}]}. '
                     'Use "reject" if anything is blocking or you are unsure.')
-          user = f"<repo_rules>\n{rules}\n</repo_rules>\n<diff>\n{diff}\n</diff>"
+          note = ("" if not skipped else "<skipped_generated_files>\n" + "\n".join(p for p, _ in skipped)
+                  + "\n</skipped_generated_files>\n")
+          user = f"<repo_rules>\n{rules}\n</repo_rules>\n{note}<diff>\n{diff}\n</diff>"
           resp = http("https://api.anthropic.com/v1/messages", {
               "model": os.environ["MODEL"], "max_tokens": 4000, "system": system,
               "messages": [{"role": "user", "content": user}]},
@@ -111,6 +122,8 @@ jobs:
               out["summary"] = "Diff exceeded the review size limit; only the first part was reviewed. " + out.get("summary", "")
 
           lines = [f"**Automated review (Claude, `{os.environ['MODEL']}`) of {os.environ['SHA'][:7]}:** {out.get('summary','')}"]
+          if skipped:
+              lines.append(f"\nNot reviewed (generated demo data, {len(skipped)} files under `web/src/mocks/datasets/`).")
           for f in out.get("findings", [])[:20]:
               lines.append(f"- `{f.get('file','?')}`: {f.get('issue','')}")
           lines.append("\nAn automated first pass; a human still merges.")
