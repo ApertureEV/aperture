@@ -15697,8 +15697,8 @@
             "format": "int64"
           },
           "source": {
-            "type": "string",
-            "description": "`\"teslamate\"`. TODO(#55): use vehicle::VehicleSource after rebase."
+            "$ref": "#/components/schemas/ProviderId",
+            "description": "Which data provider records the car."
           },
           "start": {
             "type": "string",

@@ -38,6 +38,8 @@ pub const TABLES: &[&str] = &[
     "vehicle_vin_decodes",
     "vehicle_recalls",
     "vehicle_profiles",
+    "drivers",
+    "driver_assignments",
     "ai_conversations",
     "ai_messages",
     "ai_proposals",
@@ -48,7 +50,7 @@ pub const TABLES: &[&str] = &[
 ];
 
 /// Tables with a `bigserial id` whose sequence must continue after the copied rows.
-const SERIAL_TABLES: &[&str] = &["ai_messages", "ai_audit", "ai_usage", "command_log"];
+const SERIAL_TABLES: &[&str] = &["ai_messages", "ai_audit", "ai_usage", "command_log", "drivers", "driver_assignments"];
 
 /// Rows inserted per statement.
 const BATCH: usize = 500;

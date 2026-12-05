@@ -1085,7 +1085,7 @@ interface Driver { id: number; name: string; note: string | null;
   active: boolean; created_at: ISO; updated_at: ISO;
   current: DriverAssignment | null /* open assignment (clocked in), if any */ }
 interface DriverInput { name: string /* 1..60 */; note?: string | null /* <=500 */; login?: string | null /* <=200 */; active?: boolean /* default true */ }
-interface DriverAssignment { id: number; driver_id: number; car_id: number; source: VehicleSource /* "teslamate" */;
+interface DriverAssignment { id: number; driver_id: number; car_id: number; source: ProviderId /* "teslamate" */;
   start: ISO; end: ISO | null /* null = still clocked in */; note: string | null; created_by: string /* the authenticated user who recorded it */; created_at: ISO }
 interface ClockInInput { car_id: number; at?: ISO /* default now; not in the future (+2 min slack) */; note?: string | null /* <=500 */ }
 interface ClockOutInput { at?: ISO /* default now; > start */ }
