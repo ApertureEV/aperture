@@ -335,6 +335,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cars/{id}/charges/networks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every session in the window grouped by the network it charged on. */
+        get: operations["charges_networks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cars/{id}/charges/networks/{key}/curve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Charging curve of one network: power against state of charge, per session and typical, plus a monthly trend. */
+        get: operations["charges_network_curve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/charges/{id}": {
         parameters: {
             query?: never;
@@ -1785,6 +1819,7 @@ export interface components {
             cost_source?: string | null;
             price_suggestion?: components["schemas"]["SuggestionBrief"] | null;
             tesla_bill?: components["schemas"]["BillBrief"] | null;
+            network?: components["schemas"]["NetworkRef"] | null;
         };
         ChargeTotals: {
             /** Format: int64 */
@@ -1839,6 +1874,14 @@ export interface components {
             slow: components["schemas"]["SlowSession"][];
             /** Format: int32 */
             slow_count: number;
+        };
+        /** @description `ChargingNetworks` in docs/API.md. */
+        ChargingNetworks: {
+            totals: components["schemas"]["NetworkTotals"];
+            /** @description Most cost first (null = 0), then energy, then name. */
+            networks: components["schemas"]["NetworkStats"][];
+            /** @description Chronological; only buckets with sessions. */
+            buckets: components["schemas"]["NetworkBucket"][];
         };
         ChatInput: {
             conversation_id?: string | null;
@@ -2943,6 +2986,149 @@ export interface components {
              */
             unpriced_requests: number;
         };
+        NetworkBucket: {
+            start: components["schemas"]["Iso"];
+            /** @description Only networks with sessions, in the order of `ChargingNetworks.networks`. */
+            networks: components["schemas"]["NetworkBucketEntry"][];
+        };
+        NetworkBucketEntry: {
+            key: string;
+            /** Format: int64 */
+            sessions: number;
+            /** Format: double */
+            energy_added_kwh: number;
+            /** Format: double */
+            cost?: number | null;
+        };
+        /** @description `NetworkCurve` in docs/API.md. */
+        NetworkCurve: {
+            key: string;
+            name: string;
+            /** @description Bins with ≥ 1 session, ascending soc. */
+            typical: components["schemas"]["TypicalPoint"][];
+            /** @description Newest first, ≤ 40. */
+            sessions: components["schemas"]["NetworkCurveSession"][];
+            /** @description Chronological, per month (UTC). */
+            trend: components["schemas"]["TrendPoint"][];
+        };
+        /** @description `NetworkCurveSession` in docs/API.md. */
+        NetworkCurveSession: {
+            /** Format: int64 */
+            charge_id: number;
+            start_date: components["schemas"]["Iso"];
+            /** @description As `StationStats.name`. */
+            station: string;
+            /** Format: double */
+            soc_start?: number | null;
+            /** Format: double */
+            soc_end?: number | null;
+            /** Format: double */
+            power_max_kw?: number | null;
+            /** Format: double */
+            energy_added_kwh?: number | null;
+            /** Format: double */
+            outside_temp_avg?: number | null;
+            /** @description `[soc bin, kW]`, ascending soc. */
+            points: number[][];
+        };
+        /**
+         * @description `ac` | `dc`
+         * @enum {string}
+         */
+        NetworkKind: "ac" | "dc";
+        /** @description `NetworkRef` in docs/API.md. */
+        NetworkRef: {
+            /** @description A known key or a slug: `^[a-z0-9_]{1,40}$`. */
+            key: string;
+            name: string;
+            source: components["schemas"]["NetworkSource"];
+        };
+        /**
+         * @description Where a session's network came from.
+         * @enum {string}
+         */
+        NetworkSource: "tesla_bill" | "teslamate" | "dcfc" | "name" | "kind";
+        /** @description `NetworkStats` in docs/API.md. */
+        NetworkStats: {
+            key: string;
+            name: string;
+            /** @description The kind of most of its sessions; ties → dc. */
+            kind: components["schemas"]["NetworkKind"];
+            /** Format: int64 */
+            sessions: number;
+            /**
+             * Format: int64
+             * @description Sessions with a known cost.
+             */
+            priced_sessions: number;
+            /**
+             * Format: int64
+             * @description Sessions with cost = 0.
+             */
+            free_sessions: number;
+            /** Format: double */
+            energy_added_kwh: number;
+            /** Format: double */
+            energy_used_kwh: number;
+            /**
+             * Format: double
+             * @description Σ known costs.
+             */
+            cost?: number | null;
+            /**
+             * Format: double
+             * @description Σ cost / Σ added over priced sessions.
+             */
+            cost_per_kwh?: number | null;
+            /**
+             * Format: double
+             * @description Σ cost / priced_sessions.
+             */
+            cost_per_session?: number | null;
+            /** Format: double */
+            duration_min: number;
+            /** Format: double */
+            avg_duration_min?: number | null;
+            /** Format: double */
+            avg_energy_kwh?: number | null;
+            /**
+             * Format: double
+             * @description Σ added / Σ hours (sessions with duration > 0).
+             */
+            avg_power_kw?: number | null;
+            /** Format: double */
+            power_max_kw?: number | null;
+            /** Format: double */
+            avg_soc_start?: number | null;
+            /** Format: double */
+            avg_soc_end?: number | null;
+            /**
+             * Format: double
+             * @description 0..1 of the window's Σ cost.
+             */
+            share_cost?: number | null;
+            /**
+             * Format: double
+             * @description 0..1 of the window's Σ added.
+             */
+            share_energy: number;
+            first_date: components["schemas"]["Iso"];
+            last_date: components["schemas"]["Iso"];
+            /** @description ≤ 20, most sessions first, then energy. */
+            stations: components["schemas"]["StationStats"][];
+        };
+        NetworkTotals: {
+            /** Format: int64 */
+            sessions: number;
+            /** Format: double */
+            energy_added_kwh: number;
+            /** Format: double */
+            cost?: number | null;
+            /** Format: double */
+            duration_min: number;
+            /** Format: int64 */
+            networks: number;
+        };
         NhtsaCheck: {
             field: string;
             offline?: string | null;
@@ -3047,6 +3233,7 @@ export interface components {
                 cost_source?: string | null;
                 price_suggestion?: components["schemas"]["SuggestionBrief"] | null;
                 tesla_bill?: components["schemas"]["BillBrief"] | null;
+                network?: components["schemas"]["NetworkRef"] | null;
             }[];
             next_cursor?: string | null;
         };
@@ -3780,6 +3967,41 @@ export interface components {
             /** Format: int64 */
             count: number;
         };
+        /** @description `StationStats` in docs/API.md. */
+        StationStats: {
+            /** @description DCFC station name, else the Tesla bill's site name, else geofence name, else address, else "Unknown". */
+            name: string;
+            /** Format: int64 */
+            geofence_id?: number | null;
+            /**
+             * Format: double
+             * @description Of the most recent session.
+             */
+            latitude?: number | null;
+            /** Format: double */
+            longitude?: number | null;
+            /** Format: int64 */
+            sessions: number;
+            /** Format: double */
+            energy_added_kwh: number;
+            /** Format: double */
+            cost?: number | null;
+            /**
+             * Format: double
+             * @description Over priced sessions only.
+             */
+            cost_per_kwh?: number | null;
+            /** Format: double */
+            duration_min: number;
+            /**
+             * Format: double
+             * @description Σ added / Σ hours.
+             */
+            avg_power_kw?: number | null;
+            /** Format: double */
+            power_max_kw?: number | null;
+            last_date: components["schemas"]["Iso"];
+        };
         /** @description The short form embedded in `ChargeSummary.price_suggestion`. */
         SuggestionBrief: {
             /** Format: double */
@@ -3978,6 +4200,18 @@ export interface components {
             /** Format: int32 */
             visits: number;
         };
+        TrendPoint: {
+            /** @description Month (UTC). */
+            start: components["schemas"]["Iso"];
+            /** Format: int64 */
+            sessions: number;
+            /** Format: double */
+            avg_power_kw?: number | null;
+            /** Format: double */
+            power_max_kw?: number | null;
+            /** Format: double */
+            cost_per_kwh?: number | null;
+        };
         TripDetail: components["schemas"]["TripSummary"] & {
             legs: components["schemas"]["TripLeg"][];
             /** @description Path points (see `PathPoint` in docs/API.md) */
@@ -4033,6 +4267,17 @@ export interface components {
             end_battery_level?: number | null;
             drive_ids: number[];
             charge_ids: number[];
+        };
+        TypicalPoint: {
+            /** Format: double */
+            soc: number;
+            /**
+             * Format: double
+             * @description Median of the sessions' bin values.
+             */
+            power_kw: number;
+            /** Format: int64 */
+            sessions: number;
         };
         VampireDrain: {
             /** Format: int64 */
@@ -5778,6 +6023,8 @@ export interface operations {
                 cursor?: string;
                 geofence_id?: number;
                 kind?: "ac" | "dc";
+                /** @description Only sessions of this charging network (a `NetworkKey`; filtered after classification). */
+                network?: string;
             };
             header?: never;
             path: {
@@ -5864,6 +6111,136 @@ export interface operations {
                 };
             };
             /** @description `invalid_request`: the request does not match this contract (unknown field, out-of-range value, …) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    charges_networks: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                /** @description Default `month`. */
+                bucket?: "day" | "week" | "month" | "year";
+            };
+            header?: never;
+            path: {
+                /** @description Car id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Per-network spend, energy and stations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChargingNetworks"];
+                };
+            };
+            /** @description `invalid_request`: the request does not match this contract (unknown field, out-of-range value, …) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    charges_network_curve: {
+        parameters: {
+            query?: {
+                /** @description Inclusive start (ISO-8601). */
+                from?: string;
+                /** @description Exclusive end (ISO-8601). */
+                to?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Car id */
+                id: number;
+                /** @description Network key */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The network's charging curve (empty arrays when it has no sessions in the window) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkCurve"];
+                };
+            };
+            /** @description Invalid network key */
             400: {
                 headers: {
                     [name: string]: unknown;

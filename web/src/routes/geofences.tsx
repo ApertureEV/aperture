@@ -424,7 +424,7 @@ function Editor({
   const set = (patch: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...patch } : d))
   const i = impact.data
   return (
-    <Card className="space-y-5 p-6">
+    <Card className="space-y-5 p-4 sm:p-6">
       <div className="flex items-center justify-between">
         <div className="text-[21px] font-semibold tracking-[-0.015em]">{draft.id != null ? 'Edit geofence' : 'New geofence'}</div>
         <button type="button" onClick={onCancel} className="rounded-lg p-1 text-muted hover:bg-sunken hover:text-fg" aria-label="Close editor">

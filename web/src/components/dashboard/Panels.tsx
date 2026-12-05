@@ -29,7 +29,7 @@ export function VehicleStatusCard({ s, units }: { s: LiveState; units: Units }) 
   return (
     <Card data-reveal>
       <CardHeader eyebrow="Vehicle" title="Status" />
-      <div className="divide-y divide-line px-6 pb-3 pt-2">
+      <div className="divide-y divide-line px-tile pb-3 pt-2">
         <StatusRow icon={s.locked === false ? <LockSlash /> : <Lock />} label="Locks" value={s.locked == null ? '—' : s.locked ? 'Locked' : 'Unlocked'} dot={s.locked == null ? 'off' : s.locked ? 'ok' : 'warn'} />
         <StatusRow icon={<HomeSimpleDoor />} label="Doors" value={openText(s.doors_open)} dot={openDot(s.doors_open)} />
         <StatusRow icon={<AppWindow />} label="Windows" value={openText(s.windows_open)} dot={openDot(s.windows_open)} />
@@ -78,7 +78,7 @@ export function ChargingCard({ s }: { s: LiveState }) {
         title="Charging"
         action={charging ? <Badge tone="ok">Charging</Badge> : s.plugged_in ? <Badge tone="accent">Plugged in</Badge> : <Badge>Unplugged</Badge>}
       />
-      <div className="divide-y divide-line px-6 pb-3 pt-2">
+      <div className="divide-y divide-line px-tile pb-3 pt-2">
         <StatusRow icon={<Flash />} label="Power" value={`${num(s.charger_power ?? 0)} kW${s.charger_phases ? ` · ${s.charger_phases}φ` : ''}`} dot={charging ? 'ok' : 'off'} />
         <StatusRow icon={<EvPlug />} label="Voltage · Current" value={`${num(s.charger_voltage)} V · ${num(s.charger_actual_current)} A`} />
         <StatusRow icon={<BatteryCharging />} label="Energy added" value={fmt.kwh(s.charge_energy_added, 2)} />

@@ -57,10 +57,28 @@ DATABASE_URL=postgres://localhost/aperture_demo APERTURE_AUTH=none APERTURE_BIND
   - Tyre pressures follow temperature, a slow leak and top-ups.
 - **Charging** (`charging.rs`):
   - Home 48 A × 240 V; campus ~6.6 kW for at most 4 h; V3 Supercharging with stall-sharing derates and V2 site caps.
+  - Non-Tesla DC fast charging (`Charger::Ccs`, places of kind `dcfc`) through the Model 3's CCS adapter:
+    the V3 curve × 0.92, a harder taper above 60 %, capped at the car's typical peak at that site
+    (`car_max_kw`: EA 175, EVgo 165, Mercedes-Benz HPC 185 kW), a 90–150 s ramp, a paired-stall derate in
+    1 of 5 sessions and a 40–110 s dropout (re-handshake) in 1 of 4. TeslaMate sees brand `NULL`, type `CCS`.
+  - When non-Tesla DC is used (decisions on their own RNG stream, `dcfc`): each `dcfc` place sits next to an
+    existing place (`at`) and reuses its routes; the session's position and geofence are the site's own.
+    - Electrify America (Hancock Center, from its 2026-01-09 opening) at gym visits, EVgo (Target, Research
+      Blvd) on Costco runs: when the battery is low, before a trip, and on Costco runs now and then.
+    - Home charging pauses: about every other month 4–7 days without plugging in (unless ≤ 35 %), and two
+      fictional Wall Connector outages (2026-02-17..27, 2026-07-28..08-07).
+    - Mercedes-Benz HPC at the New Braunfels Buc-ee's replaces that Supercharger stop on the San Antonio trip
+      when the battery is under 75 % (holiday queue), charging to 84–90 %.
   - Costs:
     - Home: Austin Energy's all-in rate.
     - Campus: the UT rate.
     - Superchargers: each site's time-of-use price per interval.
+    - Non-Tesla DC: as DCFC Tracker prices it (backend/src/dcfc/pricing.rs): the price list in force on the
+      session day (`rates.json` → `dcfc.sites`), time-weighted over every minute of the session, ×
+      max(used, added), rounded to cents. The charge gets `cost_source: "dcfc"` and an auto-applied
+      `price_suggestion`; idle fees are not modelled.
+- **Charging networks**: `charges.json` gives every session a `network` (`NetworkRef`) by the ordered rules
+  in docs/API.md, computed in `web.rs` (`network_ref`, unit-tested).
 
 `check.rs` asserts the invariants listed in `web/src/mocks/datasets/austin/SCHEMA.md`, plus the yearly
 plausibility checks: 250–320 Wh/mi, parked drain of 0.3–2 %/day, 6,000–16,000 mi/year, and an energy balance.

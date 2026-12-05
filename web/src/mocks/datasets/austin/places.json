@@ -263,6 +263,39 @@
       "place_id": "dest_dallas_klyde_warren",
       "radius": 250,
       "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 25,
+      "latitude": 30.3006,
+      "longitude": -97.72175,
+      "name": "Electrify America — Regency Hancock Center (E 41st St)",
+      "place_id": "dc_ea_hancock",
+      "radius": 50,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 26,
+      "latitude": 30.39337,
+      "longitude": -97.74561,
+      "name": "EVgo — Target Research Blvd",
+      "place_id": "dc_evgo_target_research",
+      "radius": 50,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 27,
+      "latitude": 29.727475,
+      "longitude": -98.07697,
+      "name": "Mercedes-Benz HPC — Buc-ee's New Braunfels",
+      "place_id": "dc_mb_bucees_new_braunfels",
+      "radius": 50,
+      "session_fee": null
     }
   ],
   "places": [
@@ -505,6 +538,36 @@
       "longitude": -96.801173,
       "name": "Klyde Warren Park, Dallas",
       "street": ""
+    },
+    {
+      "address": "Electrify America — Regency Hancock Center (E 41st St), Austin",
+      "geofence_id": 25,
+      "id": "dc_ea_hancock",
+      "kind": "dcfc",
+      "latitude": 30.3006,
+      "longitude": -97.72175,
+      "name": "Electrify America — Regency Hancock Center (E 41st St)",
+      "street": "1000 E 41st St"
+    },
+    {
+      "address": "EVgo — Target Research Blvd, Austin",
+      "geofence_id": 26,
+      "id": "dc_evgo_target_research",
+      "kind": "dcfc",
+      "latitude": 30.39337,
+      "longitude": -97.74561,
+      "name": "EVgo — Target Research Blvd",
+      "street": "10107 Research Blvd"
+    },
+    {
+      "address": "Mercedes-Benz HPC — Buc-ee's New Braunfels, New Braunfels",
+      "geofence_id": 27,
+      "id": "dc_mb_bucees_new_braunfels",
+      "kind": "dcfc",
+      "latitude": 29.727475,
+      "longitude": -98.07697,
+      "name": "Mercedes-Benz HPC — Buc-ee's New Braunfels",
+      "street": "2760 Interstate 35"
     }
   ]
 }

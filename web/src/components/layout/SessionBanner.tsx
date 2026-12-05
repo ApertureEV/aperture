@@ -10,7 +10,7 @@ export function SessionBanner({ reload = () => window.location.reload() }: { rel
   if (!expired) return null
   const msg = authMode === 'cloudflare_access' ? 'Your Cloudflare session expired.' : 'Your session expired.'
   return (
-    <div role="alert" className="bg-elev px-5 py-3 text-center text-sm">
+    <div role="alert" className="bg-elev px-gutter py-3 text-center text-sm">
       <span className="text-fg">{msg}</span>{' '}
       <span className="text-muted">Sign in again to keep things up to date.</span>{' '}
       <button type="button" onClick={reload} className="inline-flex items-center gap-0.5 font-medium text-link hover:underline">

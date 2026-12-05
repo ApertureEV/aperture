@@ -161,6 +161,22 @@ export function xaxis(t: ChartTheme, extra: Record<string, unknown> = {}) {
   }
 }
 
+/**
+ * Zoom inside the plot (wheel / pinch). On touch screens a one-finger drag must scroll the page, not
+ * pan the chart, or the page gets stuck under the finger (docs/MOBILE.md): pinch still zooms.
+ */
+export function insideZoom(extra: Record<string, unknown> = {}, coarse: boolean = isCoarsePointer()) {
+  return { type: 'inside', ...(coarse ? { moveOnMouseMove: false, preventDefaultMouseMove: false } : {}), ...extra }
+}
+
+function isCoarsePointer(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
+  } catch {
+    return false
+  }
+}
+
 // ---------------------------------------------------------------- series builders
 
 export interface LineOpts {
