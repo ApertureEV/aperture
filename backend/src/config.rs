@@ -589,6 +589,11 @@ impl Config {
             }
             (Source::TeslaMate, None) => (teslamate_db.map(|(o, d)| (Some(o), d)).unwrap_or_else(none), none(), DbLayout::Legacy),
         };
+        // Pin the search path. Postgres defaults to `"$user", public`, so when the DB role is
+        // named `aperture` (as the deploy docs recommend) unqualified TeslaMate tables such as
+        // `settings` would resolve to Aperture's own `aperture.settings` instead of
+        // `public.settings`. Aperture's tables are always schema-qualified.
+        let db = db.map(|o| o.options([("search_path", "public")]));
         // The mirror's live state comes from polling TeslaMateApi, not MQTT.
         let mqtt = match get("MQTT_HOST").filter(|_| matches!(source, Source::TeslaMate)) {
             Some(host) => Some(MqttConfig {

@@ -48,10 +48,34 @@ impl RangeKind {
     }
 }
 
+/// Runs Aperture's own DDL, creating the `aperture` schema first only when it is missing.
+///
+/// `CREATE SCHEMA IF NOT EXISTS` still needs CREATE on the database (Postgres checks the privilege
+/// before existence), and the least-privilege role from `deploy/sql/aperture-role.sql` only owns
+/// the pre-created schema. Skipping the statement when the schema exists keeps that setup working.
+pub async fn run_ddl(pool: &PgPool, ddl: &[&'static str]) -> Result<(), sqlx::Error> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'aperture')")
+        .fetch_one(pool)
+        .await?;
+    if !exists {
+        sqlx::query("CREATE SCHEMA IF NOT EXISTS aperture").execute(pool).await?;
+    }
+    for q in ddl.iter().filter(|q| !is_create_aperture_schema(q)) {
+        sqlx::query(*q).execute(pool).await?;
+    }
+    Ok(())
+}
+
+/// DDL lists still start with `CREATE SCHEMA IF NOT EXISTS aperture` (readable on their own);
+/// [`run_ddl`] handles the schema itself.
+fn is_create_aperture_schema(q: &str) -> bool {
+    q.split_whitespace().collect::<Vec<_>>().join(" ").eq_ignore_ascii_case("CREATE SCHEMA IF NOT EXISTS aperture")
+}
+
 pub async fn teslamate_settings(pool: &PgPool) -> Result<TeslaMateSettings, sqlx::Error> {
     let row = sqlx::query(
         "SELECT unit_of_length::text AS l, unit_of_temperature::text AS t, \
-         preferred_range::text AS r, language FROM settings ORDER BY id LIMIT 1",
+         preferred_range::text AS r, language FROM public.settings ORDER BY id LIMIT 1",
     )
     .fetch_optional(pool)
     .await?;
@@ -67,7 +91,7 @@ pub async fn teslamate_settings(pool: &PgPool) -> Result<TeslaMateSettings, sqlx
 }
 
 pub async fn range_kind(pool: &PgPool) -> Result<RangeKind, sqlx::Error> {
-    let r: Option<String> = sqlx::query_scalar("SELECT preferred_range::text FROM settings ORDER BY id LIMIT 1")
+    let r: Option<String> = sqlx::query_scalar("SELECT preferred_range::text FROM public.settings ORDER BY id LIMIT 1")
         .fetch_optional(pool)
         .await?;
     Ok(if r.as_deref() == Some("ideal") { RangeKind::Ideal } else { RangeKind::Rated })

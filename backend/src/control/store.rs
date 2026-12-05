@@ -57,9 +57,7 @@ impl CommandLogStore {
             .get_or_init(|| async {
                 let r = async {
                     if !self.no_migrate {
-                        for q in DDL {
-                            sqlx::query(*q).execute(pool).await?;
-                        }
+                        crate::db::run_ddl(pool, DDL).await?;
                     }
                     sqlx::query("SELECT 1 FROM aperture.command_log LIMIT 1").execute(pool).await.map(|_| ())
                 };

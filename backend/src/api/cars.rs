@@ -26,12 +26,17 @@ pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<cars::Car>>>
     responses((status = 200, description = "Live state", body = LiveState), (status = 404, description = "No such car", body = crate::error::ErrorBody))
 )]
 pub async fn state(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<LiveState>> {
-    if let Some(s) = st.live.get(id).await {
-        return Ok(Json(s));
+    let live = st.live.get(id).await;
+    if let (None, Some(l)) = (st.db(), &live) {
+        return Ok(Json(l.clone()));
     }
-    match db::state::fallback(st.pool()?, id).await? {
-        Some(s) => Ok(Json(s)),
-        None => Err(AppError::not_found("no such car")),
+    let db_state = db::state::fallback(st.pool()?, id).await?;
+    match (live, db_state) {
+        // MQTT wins; the database only fills fields TeslaMate does not retain (TPMS).
+        (Some(l), Some(d)) => Ok(Json(st.live.backfill(&d).await.unwrap_or(l))),
+        (Some(l), None) => Ok(Json(l)),
+        (None, Some(d)) => Ok(Json(d)),
+        (None, None) => Err(AppError::not_found("no such car")),
     }
 }
 
