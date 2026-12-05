@@ -92,7 +92,8 @@ pub struct Connectivity {
 #[derive(Debug, Default)]
 pub struct Providers {
     pub rivianmate: Option<Arc<rivianmate::RivianMate>>,
-    schema: OnceCell<bool>,
+    /// Set once the AVD tables exist; a failure is not cached (retried on the next call).
+    schema: OnceCell<()>,
 }
 
 impl Providers {
@@ -117,7 +118,7 @@ pub async fn ensure_schema(pool: &PgPool, no_migrate: bool) -> bool {
 
 impl Providers {
     async fn schema_ready(&self, pool: &PgPool, no_migrate: bool) -> bool {
-        *self.schema.get_or_init(|| ensure_schema(pool, no_migrate)).await
+        self.schema.get_or_try_init(|| async { if ensure_schema(pool, no_migrate).await { Ok(()) } else { Err(()) } }).await.is_ok()
     }
 }
 

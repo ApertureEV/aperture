@@ -6,7 +6,8 @@
 //! the AVD tables ([`crate::connectivity::avd`]) every [`SYNC_EVERY`]:
 //!
 //! * the host must resolve to a private, loopback or (with `APERTURE_EGRESS_ALLOW_TAILNET=1`)
-//!   tailnet address; the connection is made to that checked address (no second lookup);
+//!   tailnet address; the connection is made to that checked address (`hostaddr`, no second
+//!   lookup) while the host name is kept for TLS, so `sslmode=verify-full` still verifies it;
 //! * the columns read are checked first ([`source::REQUIRED`]); a mismatch stops the sync with
 //!   the missing names instead of a SQL error;
 //! * incremental: new ids/points since the last sync, plus the last [`REVISIT`] again (RivianMate
@@ -91,14 +92,7 @@ impl RivianMate {
                 .collect(),
         };
         let ip = pick_internal(&addrs, egress::tailnet_allowed()).map_err(SyncError::Blocked)?;
-        let opts = self
-            .cfg
-            .opts
-            .clone()
-            .host(&ip.to_string())
-            .application_name("aperture")
-            .options([("default_transaction_read_only", "on"), ("statement_timeout", "60s")])
-            .disable_statement_logging();
+        let opts = connect_options(&self.cfg, ip);
         tokio::time::timeout(Duration::from_secs(10), PgConnection::connect_with(&opts))
             .await
             .map_err(|_| SyncError::Source("connection timed out".into()))?
@@ -223,6 +217,17 @@ impl RivianMate {
     }
 }
 
+/// Session options: connect to the checked address `ip` (no second DNS lookup), keep the
+/// configured host name for TLS (SNI and `sslmode=verify-full` verify against it), read-only.
+pub fn connect_options(cfg: &RivianMateConfig, ip: IpAddr) -> sqlx::postgres::PgConnectOptions {
+    cfg.opts
+        .clone()
+        .hostaddr(ip)
+        .application_name("aperture")
+        .options([("default_transaction_read_only", "on"), ("statement_timeout", "60s")])
+        .disable_statement_logging()
+}
+
 /// The first address Aperture may use for RivianMate: private or loopback, or tailnet when
 /// allowed. Any public (or otherwise blocked) address in the answer refuses the host outright,
 /// so a name that resolves both ways is never used.
@@ -268,11 +273,16 @@ pub async fn run_background(rm: std::sync::Arc<RivianMate>, app: Option<PgPool>,
         tracing::warn!("rivianmate: configured, but Aperture has no database to mirror into; not syncing");
         return;
     };
-    if !super::ensure_schema(&app, no_migrate).await {
-        return;
-    }
+    // The AVD tables are created on the first round that can (a database briefly down at startup
+    // is retried every round, never given up on).
+    let mut schema_ready = false;
     loop {
-        let _ = rm.sync_once(&app).await;
+        if !schema_ready {
+            schema_ready = super::ensure_schema(&app, no_migrate).await;
+        }
+        if schema_ready {
+            let _ = rm.sync_once(&app).await;
+        }
         tokio::select! {
             _ = tokio::time::sleep(SYNC_EVERY) => {}
             _ = rm.wake.notified() => {}
@@ -286,6 +296,15 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn tls_keeps_the_host_name_while_connecting_to_the_checked_address() {
+        let cfg = RivianMateConfig::parse("postgres://ro:x@rivianmate-db:5432/rivianmate?sslmode=verify-full").unwrap();
+        let o = connect_options(&cfg, ip("172.18.0.5"));
+        assert_eq!(o.get_host(), "rivianmate-db", "verify-full checks the certificate against the host name");
+        assert!(matches!(o.get_ssl_mode(), sqlx::postgres::PgSslMode::VerifyFull));
+        assert_eq!(o.get_port(), 5432);
     }
 
     #[test]
