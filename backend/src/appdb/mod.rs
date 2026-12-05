@@ -163,6 +163,7 @@ pub async fn ensure_all_tables(app: &AppDb) -> Result<(), sqlx::Error> {
     crate::fuel::store::ensure_schema(app).await?;
     crate::vehicle::nhtsa::ensure_schema(app).await?;
     crate::ai::store::ensure_schema(app).await?;
+    crate::garage::ensure_schema(app).await?;
     for q in COMMAND_LOG_DDL {
         sqlx::query(*q).execute(app.pg()).await?;
     }

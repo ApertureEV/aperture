@@ -62,6 +62,8 @@ pub struct ChargeDetail {
 #[derive(Default, Debug, Clone)]
 pub struct ChargeFilter {
     pub car_id: Option<i64>,
+    /// Several cars at once (garage); combines with `car_id`.
+    pub car_ids: Option<Vec<i64>>,
     pub from: Option<DateTime<Utc>>,
     pub to: Option<DateTime<Utc>>,
     pub geofence_id: Option<i64>,
@@ -108,6 +110,9 @@ fn select_sql(rk: RangeKind) -> String {
 fn push_filter(qb: &mut QueryBuilder<Postgres>, f: &ChargeFilter) {
     if let Some(id) = f.car_id {
         qb.push(" AND cp.car_id = ").push_bind(id);
+    }
+    if let Some(ids) = &f.car_ids {
+        qb.push(" AND cp.car_id = ANY(").push_bind(ids.clone()).push(")");
     }
     if let Some(id) = f.charge_id {
         qb.push(" AND cp.id = ").push_bind(id);
