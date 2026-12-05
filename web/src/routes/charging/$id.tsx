@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { ArrowLeft, BatteryCharging, Check, Clock, DashboardSpeed, EditPencil, Flash, Percentage, TemperatureHigh, Xmark } from 'iconoir-react'
+import { ArrowLeft, BatteryCharging, Check, Clock, DashboardSpeed, EditPencil, Flash, NavArrowRight, Percentage, TemperatureHigh, Xmark } from 'iconoir-react'
 import { useCharge, useUpdateChargeCost } from '@/api/queries'
 import type { ChargeDetail, ChargePoint } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -16,6 +16,7 @@ import { SuggestionTile } from '@/components/charging/PriceSuggestion'
 import { CostBreakdownCard } from '@/components/charging/CostBreakdown'
 import { TeslaBillCard } from '@/components/charging/TeslaBill'
 import { costSourceLabel } from '@/lib/dcfc'
+import { networkLink } from '@/lib/networks'
 import { EChart, axis, xaxis, baseOption, lineSeries, tooltipCard, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
 import { tooltipBase } from '@/components/charts/theme'
 import { currencySymbol, dateTime, duration, fmt, money, moneyPerKwh, num, placeName } from '@/lib/format'
@@ -47,6 +48,11 @@ function ChargePage() {
                 <span className="truncate">{placeName(c.place)}</span>
                 {c.kind ? <Badge tone="neutral">{c.kind.toUpperCase()}</Badge> : null}
               </h1>
+              {networkLink(c.network) ? (
+                <Link to="/charging/networks/$key" params={{ key: c.network.key }} className="mt-2 inline-flex items-center gap-0.5 text-[15px] text-link hover:underline">
+                  {c.network.name} <NavArrowRight className="size-4" />
+                </Link>
+              ) : null}
             </>
           ) : (
             <Skeleton className="h-12 w-72" />

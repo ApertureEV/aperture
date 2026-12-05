@@ -58,6 +58,22 @@
     { "id": "dest_houston_hermann_park", "name": "Hermann Park, Houston", "kind": "destination", "lat": 29.714817, "lon": -95.384921, "radius_m": 300,
       "source": "https://www.openstreetmap.org/relation/20372816" },
     { "id": "dest_dallas_klyde_warren", "name": "Klyde Warren Park, Dallas", "kind": "destination", "lat": 32.789793, "lon": -96.801173, "radius_m": 200,
-      "source": "https://www.openstreetmap.org/way/419524736" }
+      "source": "https://www.openstreetmap.org/way/419524736" },
+
+    { "id": "dc_ea_hancock", "name": "Electrify America — Regency Hancock Center (E 41st St)", "kind": "dcfc", "lat": 30.300600, "lon": -97.721750, "radius_m": 50,
+      "network": "Electrify America", "at": "gym_24hr_hancock", "address": "1000 E 41st St", "stalls": 6, "connector": "CCS1", "max_kw": 350, "car_max_kw": 175, "opened": "2026-01-09",
+      "source": "https://dcfctracker.com/stations/449153", "source_alt": ["https://www.tdlr.texas.gov/TABS/Search/Print/TABS2025000133"],
+      "approx": true, "approx_note": "coordinates from the dcfctracker map link (4-5 dp); car_max_kw is the Model 3's typical peak through the CCS adapter, not the site rating",
+      "note": "Same shopping centre as the 24 Hour Fitness (Hancock): the student plugs in before a workout." },
+    { "id": "dc_evgo_target_research", "name": "EVgo — Target Research Blvd", "kind": "dcfc", "lat": 30.393370, "lon": -97.745610, "radius_m": 50,
+      "network": "EVgo", "at": "costco_research", "address": "10107 Research Blvd", "stalls": 4, "connector": "CCS1", "max_kw": 350, "car_max_kw": 165, "opened": "2024-12-14",
+      "source": "https://dcfctracker.com/stations/373111", "source_alt": ["https://www.evgo.com/find-a-charger/tx/austin/"],
+      "approx": true, "approx_note": "coordinates from the dcfctracker map link; car_max_kw is the Model 3's typical peak through the CCS adapter",
+      "note": "Target #T2409, about 400 m from the Costco on Research Blvd: a top-up on Costco runs." },
+    { "id": "dc_mb_bucees_new_braunfels", "name": "Mercedes-Benz HPC — Buc-ee's New Braunfels", "kind": "dcfc", "lat": 29.727475, "lon": -98.076970, "radius_m": 50,
+      "network": "Mercedes-Benz HPC", "at": "sc_new_braunfels", "address": "2760 Interstate 35", "stalls": 10, "connector": "CCS1 + NACS", "max_kw": 400, "car_max_kw": 185,
+      "source": "https://evroamer.com/charging/sites/US-CPI-L1225558028861686271", "source_alt": ["https://www.businesswire.com/news/home/20231107930689/en/Mercedes-Benz-Announces-Strategic-Agreement-with-Buc-ees-to-Join-Forces-to-Deliver-Premium-EV-Charging-Experience-at-Buc-ees-Locations-Nationwide"],
+      "approx": true, "approx_note": "coordinates from the EV Roamer directions link; opening date not published (operating in 2026 listings); the demo car uses the CCS cable through its adapter",
+      "note": "Same Buc-ee's as the New Braunfels Supercharger, on the San Antonio trip corridor." }
   ]
 }

@@ -458,6 +458,8 @@ export interface ChargeSummary {
   price_suggestion: PriceSuggestionBrief | null
   /** the Tesla-billed session matched to this charge (Tesla Fleet connection), any status */
   tesla_bill: TeslaBillBrief | null
+  /** charging network (see "Charging networks"); null only when kind is null and nothing identifies it */
+  network: NetworkRef | null
 }
 /** "tesla": the amount Tesla billed for this Supercharger session (Tesla Fleet connection). */
 export type CostSource = 'teslamate' | 'geofence' | 'manual' | 'dcfc' | 'schedule' | 'tesla'
@@ -497,6 +499,99 @@ export interface ChargeStats {
   }[]
   soc_start_histogram: { soc: number; count: number }[]
   soc_end_histogram: { soc: number; count: number }[]
+}
+
+// ---------------------------------------------------------------- charging networks
+/** A known key ("tesla", "evgo", "electrify_america", …, "other_dc", "home", "other_ac") or a slug: ^[a-z0-9_]{1,40}$ */
+export type NetworkKey = string
+export type NetworkSource = 'tesla_bill' | 'teslamate' | 'dcfc' | 'name' | 'kind'
+export interface NetworkRef {
+  key: NetworkKey
+  name: string
+  source: NetworkSource
+}
+export interface StationStats {
+  /** DCFC station name, else the Tesla bill's site name, else geofence name, else address, else "Unknown" */
+  name: string
+  geofence_id: number | null
+  /** of the most recent session */
+  latitude: number | null
+  longitude: number | null
+  sessions: number
+  energy_added_kwh: number
+  cost: number | null
+  /** priced sessions only */
+  cost_per_kwh: number | null
+  duration_min: number
+  /** Σ added / Σ hours */
+  avg_power_kw: number | null
+  power_max_kw: number | null
+  last_date: ISO
+}
+export interface NetworkStats {
+  key: NetworkKey
+  name: string
+  /** the kind of most of its sessions; ties → dc */
+  kind: 'ac' | 'dc'
+  sessions: number
+  /** cost known */
+  priced_sessions: number
+  /** cost = 0 */
+  free_sessions: number
+  energy_added_kwh: number
+  energy_used_kwh: number
+  /** Σ known costs */
+  cost: number | null
+  /** Σ cost / Σ added over priced sessions */
+  cost_per_kwh: number | null
+  /** Σ cost / priced_sessions */
+  cost_per_session: number | null
+  duration_min: number
+  avg_duration_min: number | null
+  avg_energy_kwh: number | null
+  /** Σ added / Σ hours (sessions with duration > 0) */
+  avg_power_kw: number | null
+  /** max of sessions */
+  power_max_kw: number | null
+  avg_soc_start: number | null
+  avg_soc_end: number | null
+  /** 0..1 of the window's Σ cost */
+  share_cost: number | null
+  /** 0..1 of the window's Σ added */
+  share_energy: number
+  first_date: ISO
+  last_date: ISO
+  /** ≤ 20, most sessions first, then energy */
+  stations: StationStats[]
+}
+export interface ChargingNetworks {
+  totals: { sessions: number; energy_added_kwh: number; cost: number | null; duration_min: number; networks: number }
+  /** most cost first (null = 0), then energy, then name */
+  networks: NetworkStats[]
+  /** chronological; only buckets with sessions; per bucket only networks with sessions */
+  buckets: { start: ISO; networks: { key: NetworkKey; sessions: number; energy_added_kwh: number; cost: number | null }[] }[]
+}
+export interface NetworkCurveSession {
+  charge_id: number
+  start_date: ISO
+  /** as StationStats.name */
+  station: string
+  soc_start: number | null
+  soc_end: number | null
+  power_max_kw: number | null
+  energy_added_kwh: number | null
+  outside_temp_avg: number | null
+  /** [soc bin, kW], ascending soc */
+  points: [number, number][]
+}
+export interface NetworkCurve {
+  key: NetworkKey
+  name: string
+  /** bins with ≥ 1 session; power_kw = median of the sessions' bin values */
+  typical: { soc: number; power_kw: number; sessions: number }[]
+  /** newest first, ≤ 40 */
+  sessions: NetworkCurveSession[]
+  trend: { start: ISO; sessions: number; avg_power_kw: number | null; power_max_kw: number | null; cost_per_kwh: number | null }[]
 }
 
 export type BillingType = 'per_kwh' | 'per_minute'

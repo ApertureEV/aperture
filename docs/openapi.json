@@ -2142,6 +2142,17 @@
                 "dc"
               ]
             }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Only sessions of this charging network (a `NetworkKey`; filtered after classification).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^[a-z0-9_]{1,40}$"
+            }
           }
         ],
         "responses": {
@@ -2295,6 +2306,233 @@
           },
           "400": {
             "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/cars/{id}/charges/networks": {
+      "get": {
+        "tags": [
+          "charges"
+        ],
+        "summary": "Every session in the window grouped by the network it charged on.",
+        "operationId": "charges_networks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Car id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "bucket",
+            "in": "query",
+            "description": "Default `month`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "`day` | `week` | `month` | `year` (default `month`).",
+              "enum": [
+                "day",
+                "week",
+                "month",
+                "year"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-network spend, energy and stations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChargingNetworks"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/cars/{id}/charges/networks/{key}/curve": {
+      "get": {
+        "tags": [
+          "charges"
+        ],
+        "summary": "Charging curve of one network: power against state of charge, per session and typical, plus a monthly trend.",
+        "operationId": "charges_network_curve",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Car id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "description": "Network key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^[a-z0-9_]{1,40}$"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Inclusive start (ISO-8601).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Exclusive end (ISO-8601).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The network's charging curve (empty arrays when it has no sessions in the window)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkCurve"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid network key",
             "content": {
               "application/json": {
                 "schema": {
@@ -12252,6 +12490,17 @@
                 "type": "null"
               }
             ]
+          },
+          "network": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NetworkRef",
+                "description": "The charging network (see `crate::networks`); null only when `kind` is null and nothing identifies it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -12417,6 +12666,34 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "ChargingNetworks": {
+        "type": "object",
+        "description": "`ChargingNetworks` in docs/API.md.",
+        "required": [
+          "totals",
+          "networks",
+          "buckets"
+        ],
+        "properties": {
+          "totals": {
+            "$ref": "#/components/schemas/NetworkTotals"
+          },
+          "networks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetworkStats"
+            },
+            "description": "Most cost first (null = 0), then energy, then name."
+          },
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetworkBucket"
+            },
+            "description": "Chronological; only buckets with sessions."
           }
         }
       },
@@ -16374,6 +16651,392 @@
           }
         }
       },
+      "NetworkBucket": {
+        "type": "object",
+        "required": [
+          "start",
+          "networks"
+        ],
+        "properties": {
+          "start": {
+            "$ref": "#/components/schemas/Iso"
+          },
+          "networks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetworkBucketEntry"
+            },
+            "description": "Only networks with sessions, in the order of `ChargingNetworks.networks`."
+          }
+        }
+      },
+      "NetworkBucketEntry": {
+        "type": "object",
+        "required": [
+          "key",
+          "sessions",
+          "energy_added_kwh"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "energy_added_kwh": {
+            "type": "number",
+            "format": "double"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "NetworkCurve": {
+        "type": "object",
+        "description": "`NetworkCurve` in docs/API.md.",
+        "required": [
+          "key",
+          "name",
+          "typical",
+          "sessions",
+          "trend"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "typical": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypicalPoint"
+            },
+            "description": "Bins with ≥ 1 session, ascending soc."
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetworkCurveSession"
+            },
+            "description": "Newest first, ≤ 40."
+          },
+          "trend": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrendPoint"
+            },
+            "description": "Chronological, per month (UTC)."
+          }
+        }
+      },
+      "NetworkCurveSession": {
+        "type": "object",
+        "description": "`NetworkCurveSession` in docs/API.md.",
+        "required": [
+          "charge_id",
+          "start_date",
+          "station",
+          "points"
+        ],
+        "properties": {
+          "charge_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "start_date": {
+            "$ref": "#/components/schemas/Iso"
+          },
+          "station": {
+            "type": "string",
+            "description": "As `StationStats.name`."
+          },
+          "soc_start": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "soc_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "power_max_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "energy_added_kwh": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "outside_temp_avg": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "description": "`[soc bin, kW]`, ascending soc."
+          }
+        }
+      },
+      "NetworkKind": {
+        "type": "string",
+        "description": "`ac` | `dc`",
+        "enum": [
+          "ac",
+          "dc"
+        ]
+      },
+      "NetworkRef": {
+        "type": "object",
+        "description": "`NetworkRef` in docs/API.md.",
+        "required": [
+          "key",
+          "name",
+          "source"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "A known key or a slug: `^[a-z0-9_]{1,40}$`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/NetworkSource"
+          }
+        }
+      },
+      "NetworkSource": {
+        "type": "string",
+        "description": "Where a session's network came from.",
+        "enum": [
+          "tesla_bill",
+          "teslamate",
+          "dcfc",
+          "name",
+          "kind"
+        ]
+      },
+      "NetworkStats": {
+        "type": "object",
+        "description": "`NetworkStats` in docs/API.md.",
+        "required": [
+          "key",
+          "name",
+          "kind",
+          "sessions",
+          "priced_sessions",
+          "free_sessions",
+          "energy_added_kwh",
+          "energy_used_kwh",
+          "duration_min",
+          "share_energy",
+          "first_date",
+          "last_date",
+          "stations"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NetworkKind",
+            "description": "The kind of most of its sessions; ties → dc."
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "priced_sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions with a known cost.",
+            "minimum": 0
+          },
+          "free_sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions with cost = 0.",
+            "minimum": 0
+          },
+          "energy_added_kwh": {
+            "type": "number",
+            "format": "double"
+          },
+          "energy_used_kwh": {
+            "type": "number",
+            "format": "double"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Σ known costs."
+          },
+          "cost_per_kwh": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Σ cost / Σ added over priced sessions."
+          },
+          "cost_per_session": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Σ cost / priced_sessions."
+          },
+          "duration_min": {
+            "type": "number",
+            "format": "double"
+          },
+          "avg_duration_min": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "avg_energy_kwh": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "avg_power_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Σ added / Σ hours (sessions with duration > 0)."
+          },
+          "power_max_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "avg_soc_start": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "avg_soc_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "share_cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "0..1 of the window's Σ cost."
+          },
+          "share_energy": {
+            "type": "number",
+            "format": "double",
+            "description": "0..1 of the window's Σ added."
+          },
+          "first_date": {
+            "$ref": "#/components/schemas/Iso"
+          },
+          "last_date": {
+            "$ref": "#/components/schemas/Iso"
+          },
+          "stations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StationStats"
+            },
+            "description": "≤ 20, most sessions first, then energy."
+          }
+        }
+      },
+      "NetworkTotals": {
+        "type": "object",
+        "required": [
+          "sessions",
+          "energy_added_kwh",
+          "duration_min",
+          "networks"
+        ],
+        "properties": {
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "energy_added_kwh": {
+            "type": "number",
+            "format": "double"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "duration_min": {
+            "type": "number",
+            "format": "double"
+          },
+          "networks": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "NhtsaCheck": {
         "type": "object",
         "required": [
@@ -16838,6 +17501,17 @@
                     {
                       "$ref": "#/components/schemas/BillBrief",
                       "description": "The Tesla-billed session matched to this charge (Tesla Fleet connection), if any."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "network": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/NetworkRef",
+                      "description": "The charging network (see `crate::networks`); null only when `kind` is null and nothing identifies it."
                     },
                     {
                       "type": "null"
@@ -19383,6 +20057,91 @@
           }
         }
       },
+      "StationStats": {
+        "type": "object",
+        "description": "`StationStats` in docs/API.md.",
+        "required": [
+          "name",
+          "sessions",
+          "energy_added_kwh",
+          "duration_min",
+          "last_date"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "DCFC station name, else the Tesla bill's site name, else geofence name, else address, else \"Unknown\"."
+          },
+          "geofence_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "latitude": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Of the most recent session."
+          },
+          "longitude": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "energy_added_kwh": {
+            "type": "number",
+            "format": "double"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "cost_per_kwh": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Over priced sessions only."
+          },
+          "duration_min": {
+            "type": "number",
+            "format": "double"
+          },
+          "avg_power_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Σ added / Σ hours."
+          },
+          "power_max_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "last_date": {
+            "$ref": "#/components/schemas/Iso"
+          }
+        }
+      },
       "SuggestionBrief": {
         "type": "object",
         "description": "The short form embedded in `ChargeSummary.price_suggestion`.",
@@ -20141,6 +20900,45 @@
           }
         }
       },
+      "TrendPoint": {
+        "type": "object",
+        "required": [
+          "start",
+          "sessions"
+        ],
+        "properties": {
+          "start": {
+            "$ref": "#/components/schemas/Iso",
+            "description": "Month (UTC)."
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "avg_power_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "power_max_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "cost_per_kwh": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
       "TripDetail": {
         "allOf": [
           {
@@ -20357,6 +21155,30 @@
               "type": "integer",
               "format": "int64"
             }
+          }
+        }
+      },
+      "TypicalPoint": {
+        "type": "object",
+        "required": [
+          "soc",
+          "power_kw",
+          "sessions"
+        ],
+        "properties": {
+          "soc": {
+            "type": "number",
+            "format": "double"
+          },
+          "power_kw": {
+            "type": "number",
+            "format": "double",
+            "description": "Median of the sessions' bin values."
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },

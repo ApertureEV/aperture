@@ -4,7 +4,7 @@ import { providerOf } from '@/lib/mirror'
 import { api, type RangeQuery } from './client'
 import type {
   AppSettings, Bucket, CarCommandName, DataSource, MirrorConfigInput, MirrorProvider, MirrorStatus, CommandParams, DcfcSettingsInput, DeparturePlanInput, FuelInput, GeofenceInput, SmartChargePatch, HeatMetric, InsightSettings,
-  NotificationSettingsInput, SecurityPatch, TeslaFleetSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings, ParkingSettings, RangeRequestQuery,
+  NetworkKey, NotificationSettingsInput, SecurityPatch, TeslaFleetSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings, ParkingSettings, RangeRequestQuery,
 } from './types'
 import type { AiProposal, AiSettingsInput } from './types'
 
@@ -24,6 +24,8 @@ export const qk = {
   drive: (id: number) => ['drive', id] as const,
   charges: (id: number, q: object) => ['car', id, 'charges', q] as const,
   chargeStats: (id: number, q: object) => ['car', id, 'charge-stats', q] as const,
+  chargingNetworks: (id: number, q: object) => ['car', id, 'charge-networks', q] as const,
+  networkCurve: (id: number, key: string, q: object) => ['car', id, 'charge-networks', key, 'curve', q] as const,
   charge: (id: number) => ['charge', id] as const,
   geofences: ['geofences'] as const,
   priceSuggestion: (id: number) => ['charge', id, 'price-suggestion'] as const,
@@ -112,7 +114,7 @@ export const useDrive = (id: number) => useQuery({ queryKey: qk.drive(id), query
 
 export function useChargesInfinite(
   id: number | undefined,
-  q: RangeQuery & { geofence_id?: number | null; kind?: 'ac' | 'dc' | null },
+  q: RangeQuery & { geofence_id?: number | null; kind?: 'ac' | 'dc' | null; network?: NetworkKey | null },
 ) {
   return useInfiniteQuery({
     queryKey: qk.charges(id ?? 0, q),
@@ -124,6 +126,12 @@ export function useChargesInfinite(
 }
 export const useChargeStats = (id: number | undefined, q: RangeQuery & { bucket: Bucket }) =>
   useQuery({ queryKey: qk.chargeStats(id ?? 0, q), queryFn: () => api.chargeStats(id!, q), enabled: id != null, placeholderData: keepPreviousData })
+/** Every session in the window grouped by charging network (Supercharger, EVgo, Home, …). */
+export const useChargingNetworks = (id: number | undefined, q: RangeQuery & { bucket: Bucket }) =>
+  useQuery({ queryKey: qk.chargingNetworks(id ?? 0, q), queryFn: () => api.chargingNetworks(id!, q), enabled: id != null, placeholderData: keepPreviousData })
+/** One network's charging curve (power vs SoC per session, typical median) and monthly trend. */
+export const useNetworkCurve = (id: number | undefined, key: NetworkKey, q: RangeQuery) =>
+  useQuery({ queryKey: qk.networkCurve(id ?? 0, key, q), queryFn: () => api.networkCurve(id!, key, q), enabled: id != null && !!key, placeholderData: keepPreviousData })
 export const useCharge = (id: number) => useQuery({ queryKey: qk.charge(id), queryFn: () => api.charge(id) })
 
 export function useUpdateChargeCost(id: number) {
@@ -348,7 +356,7 @@ function invalidateTeslaData(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: qk.teslaStatus })
   qc.invalidateQueries({ queryKey: ['tesla', 'sessions'] })
   // charges (list, stats, detail) carry cost / cost_source / tesla_bill
-  qc.invalidateQueries({ predicate: (q) => (q.queryKey[0] === 'car' && (q.queryKey[2] === 'charges' || q.queryKey[2] === 'charge-stats' || q.queryKey[2] === 'insights')) || q.queryKey[0] === 'charge' })
+  qc.invalidateQueries({ predicate: (q) => (q.queryKey[0] === 'car' && (q.queryKey[2] === 'charges' || q.queryKey[2] === 'charge-stats' || q.queryKey[2] === 'charge-networks' || q.queryKey[2] === 'insights')) || q.queryKey[0] === 'charge' })
   qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'drive' && q.queryKey[2] === 'fsd' })
 }
 

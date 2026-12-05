@@ -1,7 +1,7 @@
 import { isSsoMode, session } from '@/lib/session'
 import { withBase } from '@/lib/base'
 import type { SecuritySettings, SecurityPatch,
-  ApiErrorBody, AuthMode, Bucket, Car, CarSummary, ChargeDetail, ChargeStats, ChargeSummary, DriveDetail, DriveStats,
+  ApiErrorBody, AuthMode, Bucket, Car, CarSummary, ChargeDetail, ChargeStats, ChargeSummary, ChargingNetworks, DriveDetail, DriveStats, NetworkCurve, NetworkKey,
   DeparturePlan, DeparturePlanInput, SmartCharge, SmartChargePatch, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, MirrorStatus, MirrorConfigInput, MirrorTestResult, SetupStatus, Heatmap, HeatMetric, LiveState, MapConfig, Me,
   Page, RecalcResult, Settings, DcfcSettings, DcfcSettingsInput, DcfcStatus, DcfcTestResult, PriceSuggestion,
   CarCommandName, CarCommandRequest, CommandLogEntry, CommandParams, CommandResult,
@@ -158,11 +158,15 @@ export const api = {
   drive: (id: number) => request<DriveDetail>(`/drives/${id}`),
   charges: (
     id: number,
-    q: RangeQuery & { limit?: number; cursor?: string | null; geofence_id?: number | null; kind?: 'ac' | 'dc' | null },
+    q: RangeQuery & { limit?: number; cursor?: string | null; geofence_id?: number | null; kind?: 'ac' | 'dc' | null; network?: NetworkKey | null },
     signal?: AbortSignal,
   ) => request<Page<ChargeSummary>>(`/cars/${id}/charges`, { query: { ...q }, signal }),
   chargeStats: (id: number, q: RangeQuery & { bucket?: Bucket }) =>
     request<ChargeStats>(`/cars/${id}/charges/stats`, { query: { ...q } }),
+  chargingNetworks: (id: number, q: RangeQuery & { bucket?: Bucket }) =>
+    request<ChargingNetworks>(`/cars/${id}/charges/networks`, { query: { ...q } }),
+  networkCurve: (id: number, key: NetworkKey, q: RangeQuery) =>
+    request<NetworkCurve>(`/cars/${id}/charges/networks/${encodeURIComponent(key)}/curve`, { query: { ...q } }),
   charge: (id: number) => request<ChargeDetail>(`/charges/${id}`),
   updateChargeCost: (id: number, cost: number | null) =>
     request<ChargeSummary>(`/charges/${id}`, { method: 'PATCH', body: { cost } satisfies ChargeCostPatch }),

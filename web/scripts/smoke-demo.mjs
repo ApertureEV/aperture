@@ -28,7 +28,7 @@ const VIEWPORTS = [
   { name: 'phone', width: 390, height: 844, mobile: true, scale: 2 },
 ]
 const ROUTES = [
-  '', 'drives', 'drives/:drive', 'charging', 'charging/:charge', 'map', 'geofences', 'parking',
+  '', 'drives', 'drives/:drive', 'charging', 'charging/:charge', 'charging/networks/tesla', 'charging/networks/home', 'map', 'geofences', 'parking',
   'insights', 'insights/vehicle', 'insights/energy', 'insights/trips', 'insights/trips/:trip', 'insights/fsd', 'insights/wrapped', 'insights/report', 'settings',
 ]
 /** Tab groups not to click (they change state the next pages depend on). */

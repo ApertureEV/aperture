@@ -368,6 +368,8 @@ fn protected_routes(read_only: bool, st: Option<&AppState>) -> OpenApiRouter<App
         .add(routes!(drives::detail))
         .add(routes!(charges::list))
         .add(routes!(charges::stats))
+        .add(routes!(charges::networks))
+        .add(routes!(charges::network_curve))
         .add(routes!(charges::detail))
         .add(routes!(charges::patch))
         // DCFC Tracker
