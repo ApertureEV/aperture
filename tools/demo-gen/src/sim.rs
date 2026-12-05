@@ -76,6 +76,14 @@ pub enum ChargeSite {
     Home,
     Campus,
     Supercharger,
+    /// Non-Tesla DC fast charging (CCS adapter), priced from DCFC Tracker.
+    Dcfc,
+}
+
+impl ChargeSite {
+    pub fn is_dc(self) -> bool {
+        matches!(self, ChargeSite::Supercharger | ChargeSite::Dcfc)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -126,6 +134,8 @@ pub struct Charge {
     pub complete: bool,
     pub lat: f64,
     pub lon: f64,
+    /// Non-Tesla DC: the time-weighted USD/kWh over the session (DCFC Tracker's rate).
+    pub dcfc_rate: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,6 +215,9 @@ pub struct Sim {
     pub sentry_kwh: f64,
     pub park_kwh: f64,
     pub precond_kwh: f64,
+    /// Stretches (unix s) when the car is not plugged in at home unless nearly empty (parked on
+    /// the street, forgot): the battery runs lower and a DC top-up near the gym/Costco follows.
+    pub unplugged_spells: Vec<(i64, i64)>,
 }
 
 struct Car {
@@ -267,6 +280,7 @@ impl Sim {
             sentry_kwh: 0.0,
             park_kwh: 0.0,
             precond_kwh: 0.0,
+            unplugged_spells: vec![],
         }
     }
 
@@ -299,6 +313,19 @@ impl Sim {
 
     fn simulate(&mut self, src: &Sources, ut_place: &str) -> anyhow::Result<()> {
         let mut rng = Rng::fork(self.seed, "sim");
+        // non-Tesla DC decisions and sessions draw from their own stream
+        let mut drng = Rng::fork(self.seed, "dcfc");
+        {
+            // about every other month, 4–7 days without plugging in at home
+            let mut t = self.start;
+            while t < self.end {
+                if drng.chance(SPELL_CHANCE) {
+                    let a = t + drng.int(0, 22) * 86_400;
+                    self.unplugged_spells.push((a, a + drng.int(4, 7) * 86_400));
+                }
+                t += (30.44 * 86_400.0) as i64;
+            }
+        }
         let temp = |t: i64| src.weather.temp_at(t, TZ);
         let visits: Vec<Visit> = self.plan.visits.clone();
         let home = self.plan.home.clone();
@@ -350,7 +377,7 @@ impl Sim {
                 .route(&car.place, &v.place)
                 .ok_or_else(|| anyhow::anyhow!("no route {} → {}", car.place, v.place))?;
             // ---- park until departure (drain, charging, preconditioning)
-            let precond = self.park(src, &mut car, dep, &mut rng, trip_soon, &update_days, ut_place, &prev);
+            let precond = self.park(src, &mut car, dep, &mut rng, &mut drng, trip_soon, &update_days, ut_place, &prev);
             dep = dep.max(car.t);
             // ---- drive
             let lt = TZ.timestamp_opt(dep, 0).unwrap();
@@ -491,7 +518,16 @@ impl Sim {
                 if target > car.e / cap + 0.03 {
                     self.state(car.t, start, State::Online);
                     car.t = start;
-                    self.charge(src, &mut car, Charger::Supercharger, start, None, target * cap, (target * 100.0).round() as i32, &mut rng);
+                    // a non-Tesla DC site in the same lot: used on the way home when the
+                    // Superchargers are queued (holiday travel), topping up properly while there
+                    let alt = dcfc_next_to(src, &car.place, start).filter(|_| car.e / cap < 0.75 && drng.chance(0.7));
+                    match alt {
+                        Some(site) => {
+                            let t = target.max(drng.range(0.84, 0.9));
+                            self.charge(src, &mut car, Charger::Ccs, Some(&site), start, None, t * cap, (t * 100.0).round() as i32, &mut drng)
+                        }
+                        None => self.charge(src, &mut car, Charger::Supercharger, None, start, None, target * cap, (target * 100.0).round() as i32, &mut rng),
+                    }
                     dyn_leave = Some(car.t + rng.int(60, 300));
                 } else {
                     dyn_leave = Some(car.t + rng.int(300, 900));
@@ -501,21 +537,27 @@ impl Sim {
         // park until the end of the span
         let last = visits.last().cloned().unwrap();
         let end = self.end;
-        self.park(src, &mut car, end, &mut rng, false, &update_days, ut_place, &last);
+        self.park(src, &mut car, end, &mut rng, &mut drng, false, &update_days, ut_place, &last);
         Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn charge(&mut self, src: &Sources, car: &mut Car, kind: Charger, start: i64, stop_by: Option<i64>, e_target: f64, limit: i32, rng: &mut Rng) {
+    fn charge(&mut self, src: &Sources, car: &mut Car, kind: Charger, at: Option<&str>, start: i64, stop_by: Option<i64>, e_target: f64, limit: i32, rng: &mut Rng) {
         let temp = |t: i64| src.weather.temp_at(t, TZ);
         let cap = self.capacity_at(start);
+        // `at`: a charging site next to where the car is (non-Tesla DC); the session is there
+        let place_id = at.unwrap_or(&car.place).to_string();
+        let (lat, lon) = match at {
+            Some(id) => (src.place(id).lat, src.place(id).lon),
+            None => (car.lat, car.lon),
+        };
         let tr = charging::simulate(
             &ChargeParams {
                 veh: &src.vehicle,
                 kind,
                 start,
                 stop_by,
-                site_max_kw: src.place(&car.place).max_kw,
+                site_max_kw: src.place(&place_id).max_kw,
                 e_start: car.e,
                 e_target,
                 capacity: cap,
@@ -530,6 +572,7 @@ impl Sim {
             return;
         }
         let id = self.charges.len() + 1;
+        let mut dcfc_rate = None;
         let (site, cost) = match kind {
             Charger::HomeL2 => (ChargeSite::Home, r2(src.rates.home_per_kwh * tr.used.max(tr.added))),
             Charger::Campus { .. } => (ChargeSite::Campus, r2(src.rates.ut_per_kwh * tr.used.max(tr.added))),
@@ -543,10 +586,28 @@ impl Sim {
                 }
                 (ChargeSite::Supercharger, r2(c))
             }
+            Charger::Ccs => {
+                // DCFC Tracker: time-weighted rate over every minute of the session (local time),
+                // × max(used, added), rounded to cents (backend/src/dcfc/pricing.rs)
+                let day = TZ.timestamp_opt(start, 0).unwrap().date_naive();
+                let price = src.rates.dcfc.get(&place_id).map(|p| p.on(day).clone()).unwrap_or(crate::sources::ScPrice { flat: Some(src.rates.sc_default_per_kwh), tou: vec![] });
+                let (mut sum, mut n) = (0.0, 0);
+                let mut m = start;
+                while m < tr.end_t.max(start + 60) {
+                    let lt = TZ.timestamp_opt(m, 0).unwrap();
+                    sum += price.at_minute(lt.hour() * 60 + lt.minute());
+                    n += 1;
+                    m += 60;
+                }
+                let rate = ((sum / n as f64) * 1e6).round() / 1e6;
+                dcfc_rate = Some(rate);
+                // on the stored (rounded) energies, so the backend recomputes the same cents
+                (ChargeSite::Dcfc, r2(rate * r2(tr.used).max(r2(tr.added))))
+            }
         };
         let rate = if tr.used > 0.0 { cost / tr.used.max(tr.added) } else { 0.0 };
         let s0 = self.csamples.len();
-        let dc = kind == Charger::Supercharger;
+        let dc = kind.is_dc();
         for x in &tr.samples {
             let lvl = self.level(x.energy, x.t);
             let cold = ((10.0 - x.outside) / 6.0).round().clamp(0.0, 3.0) as i32;
@@ -585,8 +646,8 @@ impl Sim {
         let lvl0 = self.level(car.e, start);
         self.positions.push(Pos {
             t: start,
-            lat: car.lat,
-            lon: car.lon,
+            lat,
+            lon,
             speed: None,
             power: 0,
             elev: self.positions.last().map_or(150, |p| p.elev),
@@ -608,7 +669,7 @@ impl Sim {
         let e0 = car.e;
         let c = Charge {
             id,
-            place: car.place.clone(),
+            place: place_id.clone(),
             site,
             start,
             end: tr.end_t,
@@ -630,12 +691,13 @@ impl Sim {
             position: pos_idx,
             limit_soc: limit,
             complete: tr.complete,
-            lat: car.lat,
-            lon: car.lon,
+            lat,
+            lon,
+            dcfc_rate,
         };
         self.state(car.t, start, State::Online);
         self.state(start, tr.end_t, State::Charging);
-        car.e = self.ledger("charge", &car.place.clone(), id, start, tr.end_t, e0, tr.added);
+        car.e = self.ledger("charge", &place_id, id, start, tr.end_t, e0, tr.added);
         car.t = tr.end_t;
         self.charges.push(c);
     }
@@ -643,7 +705,7 @@ impl Sim {
     /// Parked at `car.place` until `until`: drain, sleep, Sentry, charging,
     /// updates and preconditioning. Returns whether the cabin was preconditioned.
     #[allow(clippy::too_many_arguments)]
-    fn park(&mut self, src: &Sources, car: &mut Car, until: i64, rng: &mut Rng, trip_soon: bool, updates: &[(i64, String)], ut_place: &str, visit: &Visit) -> bool {
+    fn park(&mut self, src: &Sources, car: &mut Car, until: i64, rng: &mut Rng, drng: &mut Rng, trip_soon: bool, updates: &[(i64, String)], ut_place: &str, visit: &Visit) -> bool {
         let temp = |t: i64| src.weather.temp_at(t, TZ);
         let home = self.plan.home.clone();
         let at_home = car.place == home;
@@ -654,7 +716,9 @@ impl Sim {
         let hour = lt.hour();
         // ---- charging decision
         let mut charged = false;
-        if at_home && until - arrive > 1800 {
+        let home_out = home_charger_out(arrive);
+        let unplugged = self.unplugged_spells.iter().any(|(a, b)| arrive >= *a && arrive < *b);
+        if at_home && until - arrive > 1800 && !home_out && !(unplugged && soc > 0.35) {
             let evening = !(4..16).contains(&hour);
             let plug = trip_soon || soc < 0.5 || (evening && rng.chance(0.7)) || (!evening && rng.chance(0.08));
             let limit = if trip_soon { *rng.pick(&[90, 95, 100]) } else { 80 };
@@ -667,7 +731,7 @@ impl Sim {
                     }
                 if start < until - 600 {
                     self.idle(src, car, start, rng, false);
-                    self.charge(src, car, Charger::HomeL2, start, Some(until - 60), limit as f64 / 100.0 * cap, limit, rng);
+                    self.charge(src, car, Charger::HomeL2, None, start, Some(until - 60), limit as f64 / 100.0 * cap, limit, rng);
                     charged = true;
                 }
             }
@@ -683,8 +747,44 @@ impl Sim {
                     // move the car before the time limit
                     stop = stop.min(start + (h * 3600.0) as i64 - rng.int(300, 1200));
                 }
-                self.charge(src, car, Charger::Campus { kw }, start, Some(stop), 0.8 * cap, 80, rng);
+                self.charge(src, car, Charger::Campus { kw }, None, start, Some(stop), 0.8 * cap, 80, rng);
                 charged = true;
+            }
+        }
+        // ---- non-Tesla DC fast charger next to this place (EA at the gym's shopping centre, EVgo
+        // by Costco): a quick top-up when the battery is low and home charging is not enough
+        // (or a trip is coming up)
+        if !charged
+            && !at_home
+            && until - arrive > 25 * 60
+            && let Some(site) = dcfc_next_to(src, &car.place, arrive)
+        {
+            // Costco runs are long enough for a real top-up next door; the gym stop is not
+            let shop = src.place(&car.place).kind == "wholesale";
+            let p = if trip_soon {
+                0.8
+            } else if (home_out || unplugged) && soc < 0.5 {
+                0.9
+            } else if soc < 0.35 {
+                0.8
+            } else if soc < 0.5 {
+                0.4
+            } else if shop && soc < 0.8 {
+                0.5
+            } else {
+                0.0
+            };
+            if drng.chance(p) {
+                let start = arrive + drng.int(120, 360);
+                self.idle(src, car, start, rng, false);
+                let target = drng.range(0.72, 0.86);
+                // 20–45 min plugged in, then move the car (idle fees)
+                let stop = (start + drng.int(20, 45) * 60).min(until - drng.int(300, 600));
+                if stop > start + 600 && target > soc + 0.08 {
+                    let limit = (target * 100.0).round() as i32;
+                    self.charge(src, car, Charger::Ccs, Some(&site), start, Some(stop), target * cap, limit, drng);
+                    charged = true;
+                }
             }
         }
         let _ = charged;
@@ -788,6 +888,31 @@ impl Sim {
         // slow tyre leak ~0.03 bar/month
         car.tire_cold -= 0.03 * (until - a) as f64 / MONTH_S;
     }
+}
+
+/// Days the home Wall Connector is out of service (local dates, inclusive; fictional): a failed
+/// unit waiting for its warranty replacement in February, and panel work in August. The car then
+/// lives on campus Level 2 and DC fast charging near the gym and Costco.
+const HOME_CHARGER_OUT: [(&str, &str); 2] = [("2026-02-17", "2026-02-27"), ("2026-07-28", "2026-08-07")];
+
+/// Chance per month of a few days without plugging in at home.
+const SPELL_CHANCE: f64 = 0.5;
+
+fn home_charger_out(t: i64) -> bool {
+    let d = TZ.timestamp_opt(t, 0).unwrap().date_naive();
+    HOME_CHARGER_OUT.iter().any(|(a, b)| {
+        let p = |x: &str| NaiveDate::parse_from_str(x, "%Y-%m-%d").unwrap();
+        d >= p(a) && d <= p(b)
+    })
+}
+
+/// The non-Tesla DC site next to `place` that is open at `t`, if any.
+fn dcfc_next_to(src: &Sources, place: &str, t: i64) -> Option<String> {
+    let day = TZ.timestamp_opt(t, 0).unwrap().date_naive();
+    src.places
+        .iter()
+        .find(|p| p.at.as_deref() == Some(place) && src.rates.dcfc.contains_key(&p.id) && p.opened.is_none_or(|o| o <= day))
+        .map(|p| p.id.clone())
 }
 
 fn next_local_hour(t: i64, hour: u32) -> i64 {

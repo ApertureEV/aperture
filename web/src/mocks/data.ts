@@ -9,6 +9,7 @@ import type {
 import { daily } from '@/lib/tariff'
 import { priceSession } from './tariff'
 import { loadDataset, monthPaths, monthSamples, type Dataset, type RawPlace, type ScPrice } from './dataset'
+import { classifyNetwork, datasetNetwork } from './networks'
 
 // ---------------------------------------------------------------- utils
 export function mulberry32(seed: number): () => number {
@@ -81,6 +82,8 @@ interface DriveRec {
 }
 interface ChargeRec {
   summary: ChargeSummary
+  /** the dataset's TeslaMate fast_charger_type and own network / price suggestion (network classification only) */
+  raw: { fast_charger_type: string | null; network: unknown; price_suggestion: ChargeSummary['price_suggestion'] }
   powerKw: number
   month: string
   limitSoc: number | null
@@ -200,10 +203,11 @@ function fill(ds: Dataset) {
       fast_charger_brand: c.fast_charger_brand, energy_added_kwh: c.energy_added_kwh, energy_used_kwh: c.energy_used_kwh, charger_efficiency: c.charger_efficiency,
       start_battery_level: c.start_battery_level, end_battery_level: c.end_battery_level, start_range_km: c.start_range_km, end_range_km: c.end_range_km,
       power_max_kw: c.power_max_kw, outside_temp_avg: c.outside_temp_avg, cost: c.cost, cost_per_kwh: c.cost_per_kwh,
-      cost_source: c.cost == null ? null : (c.cost_source ?? 'geofence'), price_suggestion: null, tesla_bill: null,
+      cost_source: c.cost == null ? null : (c.cost_source ?? 'geofence'), price_suggestion: c.price_suggestion ?? null, tesla_bill: null, network: null,
     }
     if (geofences.find((g) => g.id === summary.place.geofence_id)?.tariff?.enabled && summary.cost != null) summary.cost_source = 'schedule'
-    charges.push({ summary, powerKw: c.power_max_kw ?? 0, month: c.month, limitSoc: c.charge_limit_soc ?? null })
+    const raw = { fast_charger_type: c.fast_charger_type ?? null, network: c.network ?? null, price_suggestion: c.price_suggestion ?? null }
+    charges.push({ summary, raw, powerKw: c.power_max_kw ?? 0, month: c.month, limitSoc: c.charge_limit_soc ?? null })
   }
   drives.sort((a, b) => a.summary.id - b.summary.id)
   charges.sort((a, b) => a.summary.id - b.summary.id)
@@ -222,6 +226,13 @@ function fill(ds: Dataset) {
   })
 
   buildSuggestions()
+  // Charging network: the dataset's own when it has one, else API.md's classification.
+  for (const c of charges) {
+    const s = c.summary
+    s.network =
+      datasetNetwork(c.raw.network) ??
+      classifyNetwork({ ...s, fast_charger_type: c.raw.fast_charger_type, price_suggestion: s.price_suggestion ?? c.raw.price_suggestion })
+  }
   refreshGeofenceStats()
   pickReplay()
 }
@@ -246,6 +257,18 @@ function cityOf(address: string | null): string {
 
 /** Fake suggestions for uncosted DC sessions: newest pending, then one auto-applied and one accepted. */
 function buildSuggestions() {
+  // the dataset's own non-Tesla DC sessions were priced by DCFC Tracker (auto-applied)
+  for (const c of charges) {
+    const b = c.summary.price_suggestion
+    if (!b) continue
+    const s = c.summary
+    priceSuggestions.set(s.id, {
+      charge_id: s.id, station_id: `demo-${s.place.geofence_id ?? s.id}`, station_name: b.station_name, network: b.network, station_url: null,
+      distance_m: 12, unit: b.unit, rate: b.rate, session_fee: null, cost: b.cost, currency: 'USD', member_rate: false,
+      price_basis: 'history', price_captured_at: s.start_date, applied_cost: b.cost, converted: b.converted, status: b.status,
+      created_at: s.end_date ?? s.start_date, updated_at: s.end_date ?? s.start_date,
+    })
+  }
   const open = charges.filter((c) => c.summary.kind === 'dc' && c.summary.cost == null).reverse()
   open.forEach((c, i) => {
     const s = c.summary

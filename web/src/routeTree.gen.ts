@@ -26,6 +26,7 @@ import { Route as InsightsReportRouteImport } from './routes/insights/report'
 import { Route as InsightsVehicleRouteImport } from './routes/insights/vehicle'
 import { Route as InsightsWrappedRouteImport } from './routes/insights/wrapped'
 import { Route as SettingsIndexRouteImport } from './routes/settings/index'
+import { Route as ChargingNetworksKeyRouteImport } from './routes/charging/networks.$key'
 import { Route as InsightsTripsIndexRouteImport } from './routes/insights/trips/index'
 import { Route as InsightsTripsIdRouteImport } from './routes/insights/trips/$id'
 import { Route as SettingsSectionIndexRouteImport } from './routes/settings/$section/index'
@@ -116,6 +117,11 @@ const SettingsIndexRoute = SettingsIndexRouteImport.update({
   path: '/settings/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ChargingNetworksKeyRoute = ChargingNetworksKeyRouteImport.update({
+  id: '/charging/networks/$key',
+  path: '/charging/networks/$key',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const InsightsTripsIndexRoute = InsightsTripsIndexRouteImport.update({
   id: '/trips/',
   path: '/trips/',
@@ -155,6 +161,7 @@ export interface FileRoutesByFullPath {
   '/drives/': typeof DrivesIndexRoute
   '/insights/': typeof InsightsIndexRoute
   '/settings/': typeof SettingsIndexRoute
+  '/charging/networks/$key': typeof ChargingNetworksKeyRoute
   '/insights/trips/$id': typeof InsightsTripsIdRoute
   '/settings/$section/advanced': typeof SettingsSectionAdvancedRoute
   '/insights/trips/': typeof InsightsTripsIndexRoute
@@ -177,6 +184,7 @@ export interface FileRoutesByTo {
   '/drives': typeof DrivesIndexRoute
   '/insights': typeof InsightsIndexRoute
   '/settings': typeof SettingsIndexRoute
+  '/charging/networks/$key': typeof ChargingNetworksKeyRoute
   '/insights/trips/$id': typeof InsightsTripsIdRoute
   '/settings/$section/advanced': typeof SettingsSectionAdvancedRoute
   '/insights/trips': typeof InsightsTripsIndexRoute
@@ -201,6 +209,7 @@ export interface FileRoutesById {
   '/drives/': typeof DrivesIndexRoute
   '/insights/': typeof InsightsIndexRoute
   '/settings/': typeof SettingsIndexRoute
+  '/charging/networks/$key': typeof ChargingNetworksKeyRoute
   '/insights/trips/$id': typeof InsightsTripsIdRoute
   '/settings/$section/advanced': typeof SettingsSectionAdvancedRoute
   '/insights/trips/': typeof InsightsTripsIndexRoute
@@ -226,6 +235,7 @@ export interface FileRouteTypes {
     | '/drives/'
     | '/insights/'
     | '/settings/'
+    | '/charging/networks/$key'
     | '/insights/trips/$id'
     | '/settings/$section/advanced'
     | '/insights/trips/'
@@ -248,6 +258,7 @@ export interface FileRouteTypes {
     | '/drives'
     | '/insights'
     | '/settings'
+    | '/charging/networks/$key'
     | '/insights/trips/$id'
     | '/settings/$section/advanced'
     | '/insights/trips'
@@ -271,6 +282,7 @@ export interface FileRouteTypes {
     | '/drives/'
     | '/insights/'
     | '/settings/'
+    | '/charging/networks/$key'
     | '/insights/trips/$id'
     | '/settings/$section/advanced'
     | '/insights/trips/'
@@ -289,6 +301,7 @@ export interface RootRouteChildren {
   ChargingIndexRoute: typeof ChargingIndexRoute
   DrivesIndexRoute: typeof DrivesIndexRoute
   SettingsIndexRoute: typeof SettingsIndexRoute
+  ChargingNetworksKeyRoute: typeof ChargingNetworksKeyRoute
   SettingsSectionAdvancedRoute: typeof SettingsSectionAdvancedRoute
   SettingsSectionIndexRoute: typeof SettingsSectionIndexRoute
 }
@@ -414,6 +427,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/charging/networks/$key': {
+      id: '/charging/networks/$key'
+      path: '/charging/networks/$key'
+      fullPath: '/charging/networks/$key'
+      preLoaderRoute: typeof ChargingNetworksKeyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/insights/trips/': {
       id: '/insights/trips/'
       path: '/trips'
@@ -483,6 +503,7 @@ const rootRouteChildren: RootRouteChildren = {
   ChargingIndexRoute: ChargingIndexRoute,
   DrivesIndexRoute: DrivesIndexRoute,
   SettingsIndexRoute: SettingsIndexRoute,
+  ChargingNetworksKeyRoute: ChargingNetworksKeyRoute,
   SettingsSectionAdvancedRoute: SettingsSectionAdvancedRoute,
   SettingsSectionIndexRoute: SettingsSectionIndexRoute,
 }

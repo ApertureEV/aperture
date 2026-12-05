@@ -3,7 +3,7 @@
 use crate::geo::haversine_km;
 use crate::physics::{MAX_ACCEL, MAX_DECEL};
 use crate::schedule::{Purpose, TZ};
-use crate::sim::{ChargeSite, Sim};
+use crate::sim::Sim;
 use crate::sources::Sources;
 use crate::summary::Summary;
 use chrono::TimeZone;
@@ -157,7 +157,7 @@ pub fn run(s: &Sim, src: &Sources, sum: &Summary) -> Report {
             f.push(format!("charge {}: used {:.2} ≤ added {:.2}", c.id, c.used, c.added));
         }
         let ratio = c.added / c.used;
-        let (lo, hi) = if c.site == ChargeSite::Supercharger { (0.93, 0.99) } else { (0.83, 0.93) };
+        let (lo, hi) = if c.site.is_dc() { (0.93, 0.99) } else { (0.83, 0.93) };
         if !(lo..=hi).contains(&ratio) && c.added > 1.0 {
             f.push(format!("charge {}: efficiency {:.3}", c.id, ratio));
         }

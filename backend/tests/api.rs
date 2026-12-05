@@ -91,7 +91,7 @@ const DRIVE: &[&str] = &[
 const CHARGE: &[&str] = &[
     "id", "car_id", "start_date", "end_date", "duration_min", "place", "kind", "fast_charger_brand", "energy_added_kwh",
     "energy_used_kwh", "charger_efficiency", "start_battery_level", "end_battery_level", "start_range_km",
-    "end_range_km", "power_max_kw", "outside_temp_avg", "cost", "cost_per_kwh", "cost_source", "price_suggestion", "tesla_bill",
+    "end_range_km", "power_max_kw", "outside_temp_avg", "cost", "cost_per_kwh", "cost_source", "price_suggestion", "tesla_bill", "network",
 ];
 
 #[tokio::test]
@@ -481,4 +481,91 @@ async fn app_settings_and_departure() {
     let (st, _) = call(&app, Method::GET, "/api/v1/cars/42/departure", None).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
     sqlx::query("DELETE FROM aperture.settings").execute(own.pg()).await.unwrap();
+}
+
+#[tokio::test]
+async fn charging_networks() {
+    let (app, _pool, _g) = setup!();
+    let n = get(&app, "/api/v1/cars/1/charges/networks?bucket=month").await;
+    assert_keys(&n, &["totals", "networks", "buckets"]);
+    assert_keys(&n["totals"], &["sessions", "energy_added_kwh", "cost", "duration_min", "networks"]);
+    assert_eq!(n["totals"]["sessions"], 7);
+    let nets = n["networks"].as_array().unwrap();
+    assert_eq!(n["totals"]["networks"], nets.len());
+    let by = |k: &str| nets.iter().find(|x| x["key"] == k).unwrap_or_else(|| panic!("no {k}: {n}")).clone();
+    let tesla = by("tesla");
+    assert_keys(&tesla, &[
+        "key", "name", "kind", "sessions", "priced_sessions", "free_sessions", "energy_added_kwh", "energy_used_kwh", "cost",
+        "cost_per_kwh", "cost_per_session", "duration_min", "avg_duration_min", "avg_energy_kwh", "avg_power_kw", "power_max_kw",
+        "avg_soc_start", "avg_soc_end", "share_cost", "share_energy", "first_date", "last_date", "stations",
+    ]);
+    assert_eq!((tesla["name"].as_str(), tesla["kind"].as_str(), tesla["sessions"].as_u64()), (Some("Tesla Supercharger"), Some("dc"), Some(1)));
+    assert_eq!(tesla["free_sessions"], 1, "free Supercharging");
+    let st = &tesla["stations"][0];
+    assert_keys(st, &[
+        "name", "geofence_id", "latitude", "longitude", "sessions", "energy_added_kwh", "cost", "cost_per_kwh", "duration_min",
+        "avg_power_kw", "power_max_kw", "last_date",
+    ]);
+    assert_eq!(st["name"], "Supercharger SoMa");
+    let home = by("home");
+    assert_eq!((home["sessions"].as_u64(), home["kind"].as_str()), (Some(1), Some("ac")));
+    assert_eq!(by("other_ac")["sessions"], 3, "unknown place + Demo Garage ×2");
+    let sum: u64 = nets.iter().map(|x| x["sessions"].as_u64().unwrap()).sum();
+    assert_eq!(sum, 7, "every seeded session has a network");
+    let b = n["buckets"].as_array().unwrap();
+    assert_eq!(b.len(), 2);
+    assert_eq!(b[0]["start"], "2026-10-01T00:00:00Z");
+    assert_eq!(b[0]["networks"][0]["key"], "home");
+
+    // The list carries the network and filters by it.
+    let ch = get(&app, "/api/v1/cars/1/charges?kind=dc").await;
+    let sc = ch["items"].as_array().unwrap().iter().find(|c| c["fast_charger_brand"] == "Tesla").unwrap().clone();
+    assert_eq!(sc["network"]["key"], "tesla");
+    assert_eq!(sc["network"]["source"], "teslamate");
+    let h = get(&app, "/api/v1/cars/1/charges?network=home").await;
+    assert_eq!(h["items"].as_array().unwrap().len(), 1);
+    assert_eq!(h["items"][0]["place"]["geofence_name"], "Home");
+    assert_eq!(h["items"][0]["network"]["source"], "kind");
+    let p1 = get(&app, "/api/v1/cars/1/charges?network=other_ac&limit=2").await;
+    assert_eq!(p1["items"].as_array().unwrap().len(), 2);
+    let cur = p1["next_cursor"].as_str().unwrap().to_string();
+    let p2 = get(&app, &format!("/api/v1/cars/1/charges?network=other_ac&limit=2&cursor={cur}")).await;
+    assert_eq!(p2["items"].as_array().unwrap().len(), 1);
+    assert!(p2["next_cursor"].is_null());
+    assert!(p1["items"][1]["start_date"].as_str() > p2["items"][0]["start_date"].as_str(), "newest first across pages");
+    let (s, _) = call(&app, Method::GET, "/api/v1/cars/1/charges?network=Bad-Key", None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let d = get(&app, "/api/v1/charges/2").await;
+    assert_eq!(d["network"]["key"], "tesla");
+
+    // Curve.
+    let c = get(&app, "/api/v1/cars/1/charges/networks/tesla/curve").await;
+    assert_keys(&c, &["key", "name", "typical", "sessions", "trend"]);
+    assert_eq!(c["name"], "Tesla Supercharger");
+    let s = c["sessions"].as_array().unwrap();
+    assert_eq!(s.len(), 1);
+    assert_keys(&s[0], &[
+        "charge_id", "start_date", "station", "soc_start", "soc_end", "power_max_kw", "energy_added_kwh", "outside_temp_avg", "points",
+    ]);
+    let pts = s[0]["points"].as_array().unwrap();
+    assert!(pts.len() > 10, "{pts:?}");
+    assert_eq!(pts[0][0], 44.0, "SoC 45 → bin 44");
+    assert!(pts.windows(2).all(|w| w[0][0].as_f64() < w[1][0].as_f64()), "ascending soc");
+    assert!(pts[0][1].as_f64().unwrap() > pts[pts.len() - 1][1].as_f64().unwrap(), "power tapers");
+    assert_eq!(c["typical"].as_array().unwrap().len(), pts.len());
+    assert_eq!(c["trend"].as_array().unwrap().len(), 1);
+    assert_eq!(c["trend"][0]["start"], "2026-11-01T00:00:00Z");
+
+    let e = get(&app, "/api/v1/cars/1/charges/networks/evgo/curve?from=2026-01-01&to=2026-02-01").await;
+    assert_eq!(e["name"], "EVgo");
+    assert!(e["sessions"].as_array().unwrap().is_empty() && e["typical"].as_array().unwrap().is_empty());
+    let e = get(&app, "/api/v1/cars/1/charges/networks/zz_unknown/curve").await;
+    assert_eq!(e["name"], "zz_unknown");
+    for bad in ["Tesla", "a-b", "x%20y"] {
+        let (s, v) = call(&app, Method::GET, &format!("/api/v1/cars/1/charges/networks/{bad}/curve"), None).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {v}");
+    }
+    let long = "a".repeat(41);
+    let (s, _) = call(&app, Method::GET, &format!("/api/v1/cars/1/charges/networks/{long}/curve"), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
 }

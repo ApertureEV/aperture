@@ -274,6 +274,7 @@ interface ChargeSummary {
   cost_source: CostSource | null /* null when cost is null */;
   price_suggestion: PriceSuggestionBrief | null /* DCFC Tracker suggestion, any status */;
   tesla_bill: TeslaBillBrief | null /* the Tesla-billed session matched to this charge (Tesla Fleet connection), any status */;
+  network: NetworkRef | null /* charging network, see "Charging networks"; null only when kind is null and nothing identifies it */;
 }
 // "teslamate": stored by TeslaMate (incl. free Supercharging) or imported; "geofence": the session's geofence has a tariff;
 // "manual": edited via PATCH /charges/:id; "dcfc": applied from a DCFC Tracker suggestion (accepted or auto);
@@ -303,6 +304,67 @@ interface ChargeStats {
   by_location: { geofence_id: number | null; name: string /* geofence name or address */; sessions: number; energy_added_kwh: number; cost: number | null; cost_per_kwh: number | null }[]; // top 15 by energy
   soc_start_histogram: { soc: number /* 10% steps */; count: number }[];
   soc_end_histogram: { soc: number; count: number }[];
+}
+
+// ---- Charging networks: every session grouped by the network it charged on (Tesla Supercharger, EVgo, …).
+// Classification of one session, first match wins (backend/src/networks):
+//   1. tesla_bill present                                                  → "tesla"           source "tesla_bill"
+//   2. kind "dc" and (fast_charger_brand = "Tesla" (any case) or fast_charger_type starts with "Tesla") → "tesla"  "teslamate"
+//   3. price_suggestion present (any status) with a network                → known key, else slug  "dcfc"
+//   4. a known network's pattern in the geofence name, else the DCFC station name, else (DC only) TeslaMate's
+//      fast_charger_brand (never the street address;
+//      "tesla"/"supercharger" count only for DC sessions)                  → known key       "name"
+//   5. kind "dc" → "other_dc"; kind "ac" and the geofence name contains the word "home" → "home"; other AC → "other_ac"  "kind"
+// Known keys and names (patterns are case-insensitive substrings of the same words; "bp pulse"/"bppulse", "flying j"/"pilot"):
+//   tesla "Tesla Supercharger" · evgo "EVgo" · electrify_america "Electrify America" · rivian "Rivian Adventure Network" ·
+//   chargepoint "ChargePoint" · blink "Blink" · ionna "IONNA" · mercedes "Mercedes-Benz HPC" · bp_pulse "bp pulse" ·
+//   shell_recharge "Shell Recharge" · evcs "EVCS" · francis "Francis Energy" · walmart "Walmart" · pilot_flying_j "Pilot Flying J" ·
+//   circle_k "Circle K" · other_dc "Other DC fast charging" · home "Home" · other_ac "Other AC (Level 2)".
+// An unrecognised DCFC Tracker network gets key = slug (lowercase ASCII letters/digits, runs of anything else → "_", ≤ 40
+// chars) and its own name.
+type NetworkKey = string /* a known key above, or a slug: ^[a-z0-9_]{1,40}$ */;
+type NetworkSource = "tesla_bill" | "teslamate" | "dcfc" | "name" | "kind";
+interface NetworkRef { key: NetworkKey; name: string; source: NetworkSource }
+
+interface StationStats {
+  name: string /* DCFC station name, else the Tesla bill's site name, else geofence name, else address, else "Unknown" */;
+  geofence_id: number | null; latitude: number | null; longitude: number | null /* of the most recent session */;
+  sessions: number; energy_added_kwh: number; cost: number | null; cost_per_kwh: number | null /* priced sessions only */;
+  duration_min: number; avg_power_kw: number | null /* Σ added / Σ hours */; power_max_kw: number | null; last_date: ISO;
+}
+interface NetworkStats {
+  key: NetworkKey; name: string; kind: "ac" | "dc" /* the kind of most of its sessions; ties → dc */;
+  sessions: number; priced_sessions: number /* cost known */; free_sessions: number /* cost = 0 */;
+  energy_added_kwh: number; energy_used_kwh: number;
+  cost: number | null /* Σ known costs */; cost_per_kwh: number | null /* Σ cost / Σ added over priced sessions */;
+  cost_per_session: number | null /* Σ cost / priced_sessions */;
+  duration_min: number; avg_duration_min: number | null; avg_energy_kwh: number | null;
+  avg_power_kw: number | null /* Σ added / Σ hours (sessions with duration > 0) */; power_max_kw: number | null /* max of sessions */;
+  avg_soc_start: number | null; avg_soc_end: number | null;
+  share_cost: number | null /* 0..1 of the window's Σ cost */; share_energy: number /* 0..1 of the window's Σ added */;
+  first_date: ISO; last_date: ISO;
+  stations: StationStats[] /* ≤ 20, most sessions first, then energy */;
+}
+interface ChargingNetworks {
+  totals: { sessions: number; energy_added_kwh: number; cost: number | null; duration_min: number; networks: number }
+    /* every session of the window, also those with network null; shares are of these totals */;
+  networks: NetworkStats[] /* most cost first (null = 0), then energy, then name */;
+  buckets: { start: ISO; networks: { key: NetworkKey; sessions: number; energy_added_kwh: number; cost: number | null }[] }[]
+    /* chronological; only buckets with sessions; per bucket only networks with sessions */;
+}
+// Charging curve of one network: power against state of charge, per session and typical, plus a monthly trend.
+// Sample bins: floor(battery_level / 2) × 2 (2 % SoC steps); a session's bin value is the mean charger_power of its samples
+// with charger_power > 0 in that bin.
+interface NetworkCurveSession {
+  charge_id: number; start_date: ISO; station: string /* as StationStats.name */;
+  soc_start: number | null; soc_end: number | null; power_max_kw: number | null; energy_added_kwh: number | null;
+  outside_temp_avg: number | null; points: [number, number][] /* [soc bin, kW], ascending soc */;
+}
+interface NetworkCurve {
+  key: NetworkKey; name: string;
+  typical: { soc: number; power_kw: number /* median of the sessions' bin values */; sessions: number }[] /* bins with ≥ 1 session */;
+  sessions: NetworkCurveSession[] /* newest first, ≤ 40 */;
+  trend: { start: ISO /* month (UTC) */; sessions: number; avg_power_kw: number | null; power_max_kw: number | null; cost_per_kwh: number | null }[];
 }
 
 interface Geofence {
@@ -1008,8 +1070,10 @@ interface CommandLogEntry {
 | GET | `/api/v1/cars/:id/drives` | `Page<DriveSummary>` | `from,to,limit,cursor,geofence_id` newest first |
 | GET | `/api/v1/cars/:id/drives/stats` | `DriveStats` | `from,to,bucket` (default `month`) |
 | GET | `/api/v1/drives/:id` | `DriveDetail` | |
-| GET | `/api/v1/cars/:id/charges` | `Page<ChargeSummary>` | `from,to,limit,cursor,geofence_id,kind` |
+| GET | `/api/v1/cars/:id/charges` | `Page<ChargeSummary>` | `from,to,limit,cursor,geofence_id,kind,network` (`network` = a `NetworkKey`; filtered after classification, same cursor semantics) |
 | GET | `/api/v1/cars/:id/charges/stats` | `ChargeStats` | `from,to,bucket` |
+| GET | `/api/v1/cars/:id/charges/networks` | `ChargingNetworks` | `from,to,bucket` (default `month`); sessions starting in the window, all kinds |
+| GET | `/api/v1/cars/:id/charges/networks/:key/curve` | `NetworkCurve` | `from,to`; `key` must match `^[a-z0-9_]{1,40}$` (400); a key with no sessions in the window → 200 with empty arrays |
 | GET | `/api/v1/charges/:id` | `ChargeDetail` | |
 | PATCH | `/api/v1/charges/:id` | `ChargeSummary` | body `{cost: number|null}`; marks `cost_source: "manual"` |
 | GET | `/api/v1/charges/:id/price-suggestion` | `PriceSuggestion` | 404 when none |
@@ -1233,7 +1297,8 @@ interface CommandLogEntry {
   - Privacy: unless `share_precise_locations`, tool results round coordinates to 0.01° (~1 km), reduce addresses to the
     city, cap heat-map cells at H3 resolution 7, and never include VINs or drive paths.
   - Tools (`backend/src/ai/tools/`, one registry shared by chat and MCP). Read: `get_live_state`, `list_cars`,
-    `search_drives`, `search_charges`, `get_drive_stats`, `get_charge_stats`, `get_heatmap_summary`, `list_geofences`,
+    `search_drives`, `search_charges`, `get_drive_stats`, `get_charge_stats`, `get_charging_networks` (per-network stats
+    without stations), `get_heatmap_summary`, `list_geofences`,
     `get_geofence_schedules`,
     `list_dcfc_suggestions`, `compare_periods`, `explain_drive_efficiency`, `get_smart_charge_plan`,
     `list_tesla_charges` (Tesla-billed sessions and their match), `get_fsd_summary` (FSD miles per period and drive,

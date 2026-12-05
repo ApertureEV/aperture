@@ -71,5 +71,24 @@
       "sc_columbus": { "flat": 0.40, "approx": true, "approx_note": "no published price found; regional estimate", "source": "https://www.tesla.com/findus/location/supercharger/columbussupercharger" },
       "sc_austin_41st": { "flat": 0.42, "approx": true, "approx_note": "no published price found; regional estimate", "source": "https://www.tesla.com/findus/location/supercharger/32768" }
     }
+  },
+  "dcfc": {
+    "billing": "Non-Tesla DC fast charging, guest (no membership) price per kWh as shown by DCFC Tracker / the network. Hours are local time (America/Chicago). Prices apply from `from` (local date) until the next entry. Idle fees are not modelled (the demo driver unplugs on time).",
+    "sites": {
+      "dc_ea_hancock": { "network": "Electrify America", "station_name": "Regency Hancock Center (Austin, TX)", "unit": "kWh",
+        "prices": [ { "from": "2026-01-09", "flat": 0.48 }, { "from": "2026-06-02", "flat": 0.52 } ],
+        "idle_fee": "0.40 USD/min after 10 min",
+        "source": "https://dcfctracker.com/stations/449153", "retrieved": "2026-12-01",
+        "note": "Price history on dcfctracker: $0.48 → $0.52/kWh on 2026-06-02; site opened 2026-01-09." },
+      "dc_evgo_target_research": { "network": "EVgo", "station_name": "Target Austin #T2409", "unit": "kWh",
+        "prices": [ { "from": "2024-12-14", "tou": [ { "from": "00:00", "to": "05:00", "rate": 0.39 }, { "from": "05:00", "to": "11:00", "rate": 0.58 }, { "from": "11:00", "to": "18:00", "rate": 0.60 }, { "from": "18:00", "to": "24:00", "rate": 0.58 } ] } ],
+        "source": "https://dcfctracker.com/stations/373111", "retrieved": "2026-12-01",
+        "approx": true, "approx_note": "current EVgo guest TOU prices (super off-peak / off-peak / on-peak), peak unchanged since 2026-03-28; earlier months assumed the same" },
+      "dc_mb_bucees_new_braunfels": { "network": "Mercedes-Benz HPC", "station_name": "Bucees New Braunfels MB.HPC", "unit": "kWh",
+        "prices": [ { "from": "2025-01-01", "flat": 0.49 } ],
+        "idle_fee": "listed as 30 USD/h when not charging",
+        "source": "https://evroamer.com/charging/sites/US-CPI-L1225558028861686271", "source_alt": ["https://evroamer.com/charging/sites/US-CPI-L7211635041397873748"], "retrieved": "2026-12-01",
+        "approx": true, "approx_note": "listings show $0.44/kWh (earlier) and $0.55/kWh (2026-12) for New Braunfels and $0.49/kWh for the Temple Buc-ee's; $0.49 used for the Nov 2025 session" }
+    }
   }
 }

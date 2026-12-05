@@ -1,9 +1,9 @@
 # Access overlay: Cloudflare Tunnel + Access. Use with compose.yml:
 #   docker compose -f compose.yml -f compose.cloudflare.yml up -d
 #
-#   browser ──HTTPS──▶ Cloudflare edge (Access SSO) ══tunnel══▶ cloudflared ──HTTP──▶ aperture:8080
+#   browser ──HTTPS──▶ Cloudflare edge (Access SSO) ══tunnel══▶ cloudflared ──HTTP──▶ aperture-app:8080
 #
-# Tunnel public hostname: aperture.example.com → Service http://aperture:8080. Access application with
+# Tunnel public hostname: aperture.example.com → Service http://aperture-app:8080. Access application with
 # an Allow policy for you only. Aperture verifies the Access JWT (RS256, aud, iss, exp) on every
 # request, so no address needs to be trusted. It fetches the signing keys from
 # https://<team>.cloudflareaccess.com through aperture-egress: put your exact team domain in
@@ -29,7 +29,7 @@ services:
       start_period: 20s
     networks:
       aperture_cf: {}                              # its own route to Cloudflare
-      aperture_internal: {}                        # reaches aperture:8080
+      aperture_internal: {}                        # reaches aperture-app:8080
 
   aperture:
     environment:

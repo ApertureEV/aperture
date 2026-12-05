@@ -1026,6 +1026,7 @@ async fn location_redaction() {
         ("get_live_state", json!({"car_id": null})),
         ("get_heatmap_summary", json!({"car_id": null, "from": null, "to": null, "metric": null, "top_n": 25})),
         ("get_charge_stats", json!({"car_id": null, "from": null, "to": null, "bucket": null})),
+        ("get_charging_networks", json!({"car_id": null, "from": null, "to": null, "bucket": null})),
     ] {
         let v = reg.call(&coarse, tool, input.clone()).await.unwrap_or_else(|e| panic!("{tool}: {e:?}")).value;
         let text = v.to_string();
