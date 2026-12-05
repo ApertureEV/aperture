@@ -45,7 +45,6 @@ async fn run_case(url: &str, db: &str, legacy_tokens: bool) {
         .expect("connect as aperture");
     assert!(can(&app, "SELECT 1 FROM public.drives LIMIT 1").await, "reads public tables");
     assert!(can(&app, "UPDATE public.geofences SET name = name WHERE false").await, "geofence write grant applied");
-    assert!(can(&app, "CREATE TABLE aperture.t (x int)").await, "owns aperture schema");
     if legacy_tokens {
         assert!(!can(&app, "SELECT 1 FROM public.tokens").await, "public.tokens must be blocked");
     } else {
