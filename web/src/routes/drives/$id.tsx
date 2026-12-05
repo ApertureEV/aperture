@@ -15,7 +15,7 @@ import { StatTile } from '@/components/dashboard/StatTile'
 import { MapView, boundsOf } from '@/components/map/MapView'
 import { powerColor } from '@/components/map/routeColors'
 import { EChart, axis, xaxis, baseOption, lineSeries, tooltipCard, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
-import { compactNumber, tooltipBase } from '@/components/charts/theme'
+import { compactNumber, insideZoom, tooltipBase } from '@/components/charts/theme'
 import { dateTime, duration, fmt, num, placeName } from '@/lib/format'
 import { distance, distanceLabel, efficiency, effLabel, speed, speedLabel, type Units } from '@/lib/units'
 import { FSD_LEGEND, FSD_NOTE, fsdDistance, fsdRuns, pctLabel } from '@/lib/fleet'
@@ -41,9 +41,9 @@ function DrivePage() {
                 {dateTime(d.start_date)} · {duration(d.duration_min)}
               </div>
               <h1 className="flex min-w-0 flex-wrap items-center gap-x-3 text-[32px] font-semibold leading-tight tracking-[-0.02em] md:text-[44px]">
-                <span className="truncate">{placeName(d.start)}</span>
+                <span className="min-w-0 break-words">{placeName(d.start)}</span>
                 <ArrowRight className="size-7 shrink-0 text-subtle" />
-                <span className="truncate">{placeName(d.end)}</span>
+                <span className="min-w-0 break-words">{placeName(d.end)}</span>
               </h1>
             </>
           ) : (
@@ -65,7 +65,7 @@ function DriveBody({ d, units }: { d: DriveDetail; units: Units }) {
     <>
       <RouteMap d={d} fsd={fsd} />
       {fsd ? <FsdStrip f={fsd} units={units} /> : null}
-      <section className="grid grid-cols-2 gap-5 lg:grid-cols-6">
+      <section className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-6">
         <StatTile label="Distance" icon={<RouteIcon />} value={d.distance_km != null ? distance(d.distance_km, units.length) : null} format={(v) => num(v, 1)} unit={distanceLabel(units.length)} />
         <StatTile label="Duration" icon={<Clock />} value={d.duration_min} format={(v) => duration(v)} />
         <StatTile label="Energy" icon={<Flash />} value={d.energy_kwh} format={(v) => num(v, 1)} unit="kWh" glow="var(--dc)" />
@@ -297,7 +297,7 @@ function chartsOption(path: PathPoint[], u: Units, t: ChartTheme): EChartOption 
         return tooltipCard(t, time, rows)
       },
     },
-    dataZoom: [{ type: 'inside', xAxisIndex: [0, 1, 2, 3] }],
+    dataZoom: [insideZoom({ xAxisIndex: [0, 1, 2, 3] })],
     xAxis: grids.map((_, i) => ({ type: 'time', gridIndex: i, ...xaxis(t, { axisLabel: { show: i === 3, color: t.subtle, fontSize: 11, margin: 10, hideOverlap: true } }) })),
     yAxis: [
       mk(0, speedLabel(u.length)),

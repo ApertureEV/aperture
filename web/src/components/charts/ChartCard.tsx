@@ -53,11 +53,11 @@ export function ChartCard({
 /** Apple Health-style headline above a chart: big tabular number + unit, grey caption. */
 export function ChartHeadline({ items, className }: { items: { value: string; unit?: string; caption: ReactNode }[]; className?: string }) {
   return (
-    <div className={cn('mb-4 flex flex-wrap items-end gap-x-8 gap-y-3', className)}>
+    <div className={cn('mb-4 flex flex-wrap items-end gap-x-6 gap-y-3 sm:gap-x-8', className)}>
       {items.map((it, i) => (
         <div key={i} className="min-w-0">
           <div className="flex items-baseline gap-1">
-            <span className={cn('font-semibold leading-none tabular', i === 0 ? 'text-[32px] tracking-[-0.025em]' : 'text-[22px] tracking-[-0.02em]')}>{it.value}</span>
+            <span className={cn('font-semibold leading-none tabular', i === 0 ? 'text-[28px] tracking-[-0.025em] sm:text-[32px]' : 'text-[20px] tracking-[-0.02em] sm:text-[22px]')}>{it.value}</span>
             {it.unit ? <span className={cn('font-medium', i === 0 ? 'text-[15px] text-fg' : 'text-[13px] text-muted')}>{it.unit}</span> : null}
           </div>
           <div className="mt-1.5 truncate text-[13px] text-muted">{it.caption}</div>

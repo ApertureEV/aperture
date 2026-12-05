@@ -7,6 +7,7 @@ Thanks for helping. Aperture is a small project; the rules below keep it safe an
   tests, fixtures, screenshots or PR text. Use the fake demo data (car "Demo", VIN `5YJ3E1EA0XF000000`, Austin, TX).
   Enable the pre-commit scan once: `git config core.hooksPath .githooks`.
 - **`docs/API.md` is the contract** between `backend/` (Rust) and `web/` (React). Change it first.
+- **UI follows [docs/MOBILE.md](docs/MOBILE.md):** one layout for phone and desktop, same features; check 390 px and 1440 px.
 - **Security issues:** report privately, see [SECURITY.md](SECURITY.md). Don't open a public issue.
 
 ## Workflow

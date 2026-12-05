@@ -19,7 +19,7 @@ echarts.use([
 
 export type EChartOption = EChartsCoreOption
 export type { ChartTheme } from './theme'
-export { axis, xaxis, baseOption, lineSeries, barSeries, avgMarkLine, areaGradient, tooltipCard } from './theme'
+export { axis, xaxis, baseOption, lineSeries, barSeries, avgMarkLine, areaGradient, tooltipCard, insideZoom } from './theme'
 
 /** The shared chart theme for the current light/dark mode, with colours read from the CSS tokens. */
 export function useChartTheme(): ChartTheme {

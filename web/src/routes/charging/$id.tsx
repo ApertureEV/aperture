@@ -18,7 +18,7 @@ import { TeslaBillCard } from '@/components/charging/TeslaBill'
 import { costSourceLabel } from '@/lib/dcfc'
 import { networkLink } from '@/lib/networks'
 import { EChart, axis, xaxis, baseOption, lineSeries, tooltipCard, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
-import { tooltipBase } from '@/components/charts/theme'
+import { insideZoom, tooltipBase } from '@/components/charts/theme'
 import { currencySymbol, dateTime, duration, fmt, money, moneyPerKwh, num, placeName } from '@/lib/format'
 import { type Units } from '@/lib/units'
 import { useViewOnly } from '@/components/common/ViewOnly'
@@ -44,8 +44,8 @@ function ChargePage() {
                 {dateTime(c.start_date)} · {duration(c.duration_min)}
                 {c.fast_charger_brand ? ` · ${c.fast_charger_brand}` : ''}
               </div>
-              <h1 className="flex items-center gap-3 text-[32px] font-semibold leading-tight tracking-[-0.02em] md:text-[44px]">
-                <span className="truncate">{placeName(c.place)}</span>
+              <h1 className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[32px] font-semibold leading-tight tracking-[-0.02em] md:text-[44px]">
+                <span className="min-w-0 break-words">{placeName(c.place)}</span>
                 {c.kind ? <Badge tone="neutral">{c.kind.toUpperCase()}</Badge> : null}
               </h1>
               {networkLink(c.network) ? (
@@ -70,7 +70,7 @@ function ChargeBody({ c, units }: { c: ChargeDetail; units: Units }) {
   return (
     <>
       <div className="grid gap-5 lg:grid-cols-[1fr_360px] lg:items-start">
-        <section className="grid grid-cols-2 gap-5 md:grid-cols-3">
+        <section className="grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3">
           <StatTile label="Energy added" icon={<BatteryCharging />} value={c.energy_added_kwh} format={(v) => num(v, 1)} unit="kWh" glow="var(--charge)" sub={c.energy_used_kwh != null ? `${fmt.kwh(c.energy_used_kwh)} drawn` : undefined} />
           <StatTile label="Charger efficiency" icon={<Percentage />} value={c.charger_efficiency != null ? c.charger_efficiency * 100 : null} format={(v) => `${num(v)}%`} />
           <StatTile label="Peak power" icon={<Flash />} value={c.power_max_kw} format={(v) => num(v)} unit="kW" glow="var(--dc)" />
@@ -176,7 +176,7 @@ function curveOption(samples: ChargePoint[], t: ChartTheme): EChartOption {
           }),
         ),
     },
-    dataZoom: [{ type: 'inside' }],
+    dataZoom: [insideZoom()],
     xAxis: { type: 'time', ...xaxis(t) },
     yAxis: [
       { type: 'value', name: 'kW', ...axis(t) },

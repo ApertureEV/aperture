@@ -57,8 +57,8 @@ function Charging() {
         </Card>
       ) : (
         <>
-          <section className="grid grid-cols-2 gap-5 lg:grid-cols-4">
-            <StatTile label="Total cost" icon={<Coins />} loading={stats.isLoading} value={tot?.cost} format={(v) => money(v, units.currency, { digits: 0 })} glow="var(--dc)" sub={tot ? `${tot.sessions} sessions · ${duration(tot.duration_min)}` : undefined} className="col-span-2 lg:col-span-1" />
+          <section className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
+            <StatTile label="Total cost" icon={<Coins />} loading={stats.isLoading} value={tot?.cost} format={(v) => money(v, units.currency, { digits: 0 })} glow="var(--dc)" sub={tot ? `${tot.sessions} sessions · ${duration(tot.duration_min)}` : undefined} />
             <StatTile label="Avg cost / kWh" icon={<Flash />} loading={stats.isLoading} value={tot?.avg_cost_per_kwh} format={(v) => money(v, units.currency, { digits: 3 })} unit="/kWh" />
             <StatTile label="Energy added" icon={<BatteryCharging />} loading={stats.isLoading} value={tot?.energy_added_kwh} format={(v) => num(v)} unit="kWh" glow="var(--charge)" sub={tot ? `${fmt.kwh(tot.energy_used_kwh, 0)} drawn · ${fmt.ratio(tot.charger_efficiency)} efficient` : undefined} />
             <StatTile label="Free energy" icon={<Gift />} loading={stats.isLoading} value={tot?.free_kwh} format={(v) => num(v)} unit="kWh" glow="var(--accent-2)" sub={car?.free_supercharging ? 'Free Supercharging' : tot && tot.avg_cost_per_kwh ? `≈ ${money(tot.free_kwh * tot.avg_cost_per_kwh, units.currency, { digits: 0 })} saved` : undefined} />
