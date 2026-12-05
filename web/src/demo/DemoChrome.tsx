@@ -116,7 +116,7 @@ export function DemoControls() {
           type="button"
           data-demo-controls-button
           aria-label="Demo controls"
-          className="fixed bottom-[calc(env(safe-area-inset-bottom)+76px)] left-4 z-40 inline-flex items-center gap-1.5 rounded-full border border-line bg-bg/90 px-3.5 py-2 text-[13px] font-medium shadow-pop backdrop-blur-xl transition-transform hover:scale-[1.03] md:bottom-6 md:left-6"
+          className="fixed bottom-above-island left-4 z-40 inline-flex items-center gap-1.5 rounded-full border border-line bg-bg/90 px-3.5 py-2 text-[13px] font-medium shadow-pop backdrop-blur-xl transition-transform hover:scale-[1.03] md:bottom-6 md:left-6"
         >
           <Settings className="size-4" />
           Demo

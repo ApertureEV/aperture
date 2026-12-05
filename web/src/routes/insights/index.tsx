@@ -30,7 +30,7 @@ function BatteryPage() {
   return (
     <Reveal className="space-y-10" deps={[carId, !!b]}>
       <Card data-reveal>
-        <CardBody className="grid gap-8 px-8 py-10 md:grid-cols-[1.2fr_1fr] md:items-end">
+        <CardBody className="grid gap-8 px-tile py-8 sm:px-8 sm:py-10 md:grid-cols-[1.2fr_1fr] md:items-end">
           <div>
             <SpecBlock
               size="hero"
@@ -51,7 +51,7 @@ function BatteryPage() {
           <HealthBar health={b?.health_pct ?? null} />
         </CardBody>
       </Card>
-      <section className="grid grid-cols-2 gap-5 lg:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
         <StatTile label="Capacity now" loading={q.isLoading} value={b?.current_capacity_kwh} format={(v) => num(v, 1)} unit="kWh" sub={b?.nominal_capacity_kwh != null ? `nominal ${num(b.nominal_capacity_kwh, 1)} kWh` : b?.baseline_capacity_kwh != null ? `new ≈ ${num(b.baseline_capacity_kwh, 1)} kWh` : undefined} />
         <StatTile label="Degradation" loading={q.isLoading} value={b?.degradation_pct} format={(v) => num(v, 1)} unit="%" />
         <StatTile

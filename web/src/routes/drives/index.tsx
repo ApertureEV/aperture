@@ -54,7 +54,7 @@ function Drives() {
         </Card>
       ) : (
         <>
-          <section className="grid grid-cols-2 gap-5 lg:grid-cols-4">
+          <section className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
             <StatTile label="Distance" icon={<RouteIcon />} loading={stats.isLoading} value={stats.data ? distance(stats.data.totals.distance_km, units.length) : null} format={(v) => num(v)} unit={distanceLabel(units.length)} sub={stats.data ? `${stats.data.totals.drives} drives` : undefined} />
             <StatTile label="Energy used" icon={<Flash />} loading={stats.isLoading} value={stats.data?.totals.energy_kwh} format={(v) => num(v)} unit="kWh" glow="var(--dc)" />
             <StatTile label="Efficiency" icon={<Leaf />} loading={stats.isLoading} value={stats.data?.totals.efficiency_wh_km != null ? efficiency(stats.data.totals.efficiency_wh_km, units.length) : null} format={(v) => num(v)} unit={effLabel(units.length)} glow="var(--charge)" />

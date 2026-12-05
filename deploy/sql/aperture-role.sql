@@ -1,16 +1,29 @@
--- Least-privilege role for Aperture. Run once as the TeslaMate DB owner:
+-- Least-privilege role for Aperture. Run as the TeslaMate DB owner; safe to re-run:
 --   docker compose exec -T database psql -U teslamate teslamate \
 --     -v pw="'choose-a-strong-password'" < deploy/sql/aperture-role.sql
 \set ON_ERROR_STOP on
 
-CREATE ROLE aperture LOGIN PASSWORD :pw;
-GRANT CONNECT ON DATABASE teslamate TO aperture;
+-- Create the role, or just reset its password if it already exists.
+SELECT format('%s ROLE aperture LOGIN PASSWORD %L',
+              CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aperture')
+                   THEN 'ALTER' ELSE 'CREATE' END, :pw) \gexec
+SELECT format('GRANT CONNECT ON DATABASE %I TO aperture', current_database()) \gexec
 GRANT USAGE ON SCHEMA public TO aperture;
 
 -- Read everything TeslaMate logs ...
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO aperture;
--- ... except the encrypted Tesla API tokens.
-REVOKE ALL ON TABLE public.tokens FROM aperture;
+-- ... except the encrypted Tesla API tokens: `private.tokens` on current TeslaMate (the whole
+-- `private` schema is never granted), `public.tokens` on older versions.
+DO $$
+BEGIN
+  IF to_regclass('public.tokens') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.tokens FROM aperture;
+  END IF;
+  IF to_regnamespace('private') IS NOT NULL THEN
+    REVOKE ALL ON SCHEMA private FROM aperture;
+    REVOKE ALL ON ALL TABLES IN SCHEMA private FROM aperture;
+  END IF;
+END $$;
 
 -- Geofence editor
 GRANT INSERT, UPDATE, DELETE ON public.geofences TO aperture;

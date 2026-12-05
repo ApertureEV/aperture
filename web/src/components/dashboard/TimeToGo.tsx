@@ -24,7 +24,7 @@ type Tab = 'now' | 'plan'
 export function TimeToGoCard({ state, car, units }: { state: LiveState | undefined; car: Car | undefined; units: Units }) {
   const [tab, setTab] = useState<Tab>('now')
   return (
-    <Card className="flex h-full w-full min-w-0 flex-col overflow-hidden p-6" data-testid="time-to-go">
+    <Card className="flex h-full w-full min-w-0 flex-col overflow-hidden p-4 sm:p-6" data-testid="time-to-go">
       {/* Title row: the segmented control sits on the title block's centre line */}
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
