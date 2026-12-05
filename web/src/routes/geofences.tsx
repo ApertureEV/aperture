@@ -3,11 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
 import { PolygonLayer, ScatterplotLayer } from '@deck.gl/layers'
 import type { PickingInfo } from '@deck.gl/core'
-import { Calculator, CursorPointer, FloppyDisk, MapPin, Plus, SystemRestart, Trash, WarningTriangle, Xmark } from 'iconoir-react'
+import { Calculator, CloudSync, CloudUpload, CursorPointer, FloppyDisk, MapPin, Plus, SystemRestart, Trash, WarningTriangle, Xmark } from 'iconoir-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
-import { useDataSource, useDeleteGeofence, useGeofences, useSaveGeofence } from '@/api/queries'
-import type { CostSegment, Geofence, GeofenceInput, GeofenceTariff, RateSchedule, RecalcResult } from '@/api/types'
+import { useCopyGeofenceToTeslaMate, useDeleteGeofence, useGeofenceSync, useGeofences, useSaveGeofence } from '@/api/queries'
+import type { CostSegment, Geofence, GeofenceInput, GeofenceOrigin, GeofenceTariff, RateSchedule, RecalcResult } from '@/api/types'
+import { READ_ONLY_HINT, isLocked, showApertureOnlyBadge } from '@/lib/geofenceSync'
 import { useApp } from '@/hooks/app'
 import { MapView, boundsOf, circlePolygon, haversineM, type MapHandle } from '@/components/map/MapView'
 import { AnimatedTabs } from '@/components/fx/animated-tabs'
@@ -38,6 +39,8 @@ interface Draft extends Omit<GeofenceInput, 'id' | 'cost_per_unit' | 'session_fe
   schedule: RateSchedule
   /** the tariff as loaded (to know what saving changes) */
   tariff: GeofenceTariff | null
+  /** where the saved geofence lives (undefined for a new one) */
+  origin?: GeofenceOrigin
 }
 
 const defaultSchedule = (price: number | null) => buildPreset('free_weekends', { timezone: browserTimeZone(), price: price ?? 0.31 })
@@ -57,6 +60,7 @@ const toDraft = (g: Geofence): Draft => {
     pricing: pricingMode(g.tariff),
     schedule: g.tariff && !isAlwaysFree(g.tariff.schedule) ? g.tariff.schedule : defaultSchedule(flat.cost_per_unit),
     tariff: g.tariff,
+    origin: g.origin,
   }
 }
 const toInput = (d: Draft): GeofenceInput => ({
@@ -90,12 +94,15 @@ function GeofencesPage() {
   const [draftState, setDraft] = useState<Draft | null>(null)
   // View-only mode: places can be looked at, never edited (no editor, no impact preview, no saves).
   const viewOnly = useViewOnly()
-  const mirror = useDataSource() === 'teslamateapi'
+  const sync = useGeofenceSync()
   const draft = viewOnly ? null : draftState
+  // Synced but writes are off upstream: TeslaMate geofences open view-only (no markers, no save/delete).
+  const locked = isLocked(sync, draft)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [recalcFor, setRecalcFor] = useState<RecalcTarget | null>(null)
   const save = useSaveGeofence()
   const del = useDeleteGeofence()
+  const copy = useCopyGeofenceToTeslaMate()
   const fences = useMemo(() => q.data ?? [], [q.data])
   const impact = useImpact(draft)
 
@@ -173,12 +180,14 @@ function GeofencesPage() {
   const centre = useRef<maplibregl.Marker | null>(null)
   const handle = useRef<maplibregl.Marker | null>(null)
   const draftRef = useRef(draft)
+  const lockedRef = useRef(locked)
   useEffect(() => {
     draftRef.current = draft
+    lockedRef.current = locked
   })
   const syncMarkers = useCallback(() => {
     const map = mapRef.current?.map
-    const d = draftRef.current
+    const d = lockedRef.current ? null : draftRef.current
     if (!map) return
     if (!d) {
       centre.current?.remove()
@@ -217,7 +226,7 @@ function GeofencesPage() {
   }, [])
   useEffect(() => {
     syncMarkers()
-  }, [draft, syncMarkers])
+  }, [draft, locked, syncMarkers])
   useEffect(
     () => () => {
       centre.current?.remove()
@@ -249,11 +258,21 @@ function GeofencesPage() {
     <div ref={holder} className="space-y-10">
       <PageHeader
         title="Geofences"
-        eyebrow={mirror ? 'Aperture only' : undefined}
+        eyebrow={sync === 'aperture_only' ? 'Aperture only' : undefined}
         subtitle={
-          mirror
-            ? 'Name places and set what charging there costs. These stay in Aperture: TeslaMateApi can’t share geofences with your TeslaMate yet.'
-            : 'Name places and set what charging there costs.'
+          sync === 'aperture_only' ? (
+            'Name places and set what charging there costs. These stay in Aperture: TeslaMateApi can’t share geofences with your TeslaMate yet.'
+          ) : (
+            <>
+              Name places and set what charging there costs.
+              {sync === 'synced' || sync === 'synced_read_only' ? (
+                <span data-geofence-sync={sync} className="mt-1.5 flex items-center gap-1.5 text-xs text-subtle">
+                  <CloudSync className="size-3.5 shrink-0" aria-hidden />
+                  {sync === 'synced' ? 'Synced with TeslaMate' : 'Synced with TeslaMate · TeslaMate geofences are view-only'}
+                </span>
+              ) : null}
+            </>
+          )
         }
         actions={
           viewOnly ? (
@@ -284,6 +303,19 @@ function GeofencesPage() {
               onSave={doSave}
               onCancel={() => setDraft(null)}
               onDelete={() => setConfirmDelete(true)}
+              locked={locked}
+              apertureOnly={draft.id != null && draft.origin != null && showApertureOnlyBadge(sync, { origin: draft.origin })}
+              copy={
+                sync === 'synced' && draft.id != null && draft.origin === 'aperture'
+                  ? {
+                      pending: copy.isPending,
+                      error: copy.error,
+                      run: () => {
+                        if (draft.id != null) copy.mutate(draft.id, { onSuccess: (g) => setDraft(toDraft(g)) })
+                      },
+                    }
+                  : null
+              }
             />
           ) : null}
           <Card className="overflow-hidden">
@@ -306,7 +338,14 @@ function GeofencesPage() {
                         <MapPin className="size-4" />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-medium">{g.name}</div>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-sm font-medium">{g.name}</span>
+                          {showApertureOnlyBadge(sync, g) ? (
+                            <Badge tone="neutral" className="shrink-0 px-2 text-[11px]">
+                              Aperture only
+                            </Badge>
+                          ) : null}
+                        </div>
                         <div className="text-xs text-subtle">
                           {num(g.radius)} m · {g.stats.charges} charges · {g.stats.drives_start + g.stats.drives_end} drives
                         </div>
@@ -336,9 +375,9 @@ function GeofencesPage() {
               <div className="pointer-events-none absolute left-4 top-4 z-10 flex items-center gap-2 whitespace-nowrap rounded-full bg-popover px-3 py-1.5 text-[13px] text-muted shadow-pop">
                 <CursorPointer className="size-3.5" /> Click the map to add a geofence
               </div>
-            ) : (
+            ) : locked ? null : (
               <div className="pointer-events-none absolute left-4 right-16 top-4 z-10 w-fit rounded-full bg-popover px-3 py-1.5 text-[13px] text-muted shadow-pop">
-                Drag the centre to move · drag the white handle to resize
+                Drag the center to move · drag the white handle to resize
               </div>
             )}
           </MapView>
@@ -409,6 +448,9 @@ function Editor({
   onSave,
   onCancel,
   onDelete,
+  locked = false,
+  apertureOnly = false,
+  copy = null,
 }: {
   draft: Draft
   setDraft: (fn: (d: Draft | null) => Draft | null) => void
@@ -420,17 +462,30 @@ function Editor({
   onSave: () => void
   onCancel: () => void
   onDelete: () => void
+  /** a TeslaMate geofence while the TeslaMateApi refuses writes: shown, not editable */
+  locked?: boolean
+  /** Aperture-only geofence in a synced mirror */
+  apertureOnly?: boolean
+  /** "Copy to TeslaMate" (synced mirror, Aperture-only geofence) */
+  copy?: { pending: boolean; error: unknown; run: () => void } | null
 }) {
-  const set = (patch: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...patch } : d))
+  // Locked (TeslaMate refuses writes): nothing changes, even from controls a fieldset can't disable (sliders).
+  const set = (patch: Partial<Draft>) => {
+    if (!locked) setDraft((d) => (d ? { ...d, ...patch } : d))
+  }
   const i = impact.data
   return (
     <Card className="space-y-5 p-4 sm:p-6">
       <div className="flex items-center justify-between">
-        <div className="text-[21px] font-semibold tracking-[-0.015em]">{draft.id != null ? 'Edit geofence' : 'New geofence'}</div>
+        <div className="flex items-center gap-2">
+          <div className="text-[21px] font-semibold tracking-[-0.015em]">{locked ? 'Geofence' : draft.id != null ? 'Edit geofence' : 'New geofence'}</div>
+          {apertureOnly ? <Badge tone="neutral">Aperture only</Badge> : null}
+        </div>
         <button type="button" onClick={onCancel} className="rounded-lg p-1 text-muted hover:bg-sunken hover:text-fg" aria-label="Close editor">
           <Xmark className="size-4" />
         </button>
       </div>
+      <fieldset disabled={locked} className="m-0 min-w-0 space-y-5 border-0 p-0">
       <div>
         <Label htmlFor="gf-name">Name</Label>
         <Input id="gf-name" value={draft.name} placeholder="e.g. Home" onChange={(e) => set({ name: e.target.value })} />
@@ -453,7 +508,9 @@ function Editor({
         onFlatChange={(p) => set(p)}
         currency={currency}
       />
+      </fieldset>
 
+      {locked ? null : (
       <div className="rounded-lg bg-inset p-4 text-xs">
         <div className="mb-2 flex items-center gap-1.5 font-medium text-muted">
           Impact preview {impact.loading ? <SystemRestart className="size-3 animate-spin" /> : null}
@@ -479,18 +536,31 @@ function Editor({
           <div className="text-subtle">Calculating…</div>
         )}
       </div>
+      )}
 
+      {locked ? (
+        <ViewOnlyNote>{READ_ONLY_HINT}</ViewOnlyNote>
+      ) : (
+      <>
       {saveError ? <div className="text-xs text-danger">{(saveError as Error).message}</div> : null}
-      <div className="flex items-center gap-2">
+      {copy?.error ? <div className="text-xs text-danger">{(copy.error as Error).message}</div> : null}
+      <div className="flex flex-wrap items-center gap-2">
         <Button onClick={onSave} disabled={!valid || saving}>
           <FloppyDisk /> {saving ? 'Saving…' : 'Save'}
         </Button>
+        {copy ? (
+          <Button variant="secondary" onClick={copy.run} disabled={copy.pending || saving} title="Create this geofence in TeslaMate too">
+            <CloudUpload /> {copy.pending ? 'Copying…' : 'Copy to TeslaMate'}
+          </Button>
+        ) : null}
         {draft.id != null ? (
           <Button variant="ghost" className="ml-auto text-danger hover:text-danger" onClick={onDelete}>
             <Trash /> Delete
           </Button>
         ) : null}
       </div>
+      </>
+      )}
     </Card>
   )
 }

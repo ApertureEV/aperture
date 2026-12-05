@@ -173,6 +173,8 @@ function fill(ds: Dataset) {
       tariff: schedule
         ? { geofence_id: g.id, enabled: true, schedule, updated_at: since(5), enabled_at: since(5), saved_flat: { billing_type: g.billing_type, cost_per_unit: g.cost_per_unit, session_fee: g.session_fee } }
         : null,
+      // Rewritten per response by the geofence-sync mock (./geofenceSync.ts).
+      origin: 'teslamate',
     })
     nextGeofenceId = Math.max(nextGeofenceId, g.id + 1)
   }
