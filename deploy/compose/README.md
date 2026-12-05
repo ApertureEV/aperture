@@ -72,6 +72,25 @@ the lines from `teslamate.override.yml` into it instead of overwriting it.
 To shorten the commands, put the file list in `.env`: `COMPOSE_FILE=compose.yml:compose.tailscale.yml`. Then
 `docker compose up -d`, `docker compose ps` and `docker compose logs` use it automatically.
 
+### Authenticated Mosquitto (read-only user)
+
+If your Mosquitto has `allow_anonymous false`, give Aperture its own read-only user. It only subscribes, so
+it never needs write access. In your TeslaMate folder:
+
+```bash
+# Add to your mosquitto.conf (or the ACL file it already uses):
+#   acl_file /mosquitto/config/acl
+# acl contents:
+#   user aperture
+#   topic read teslamate/#
+docker compose exec mosquitto mosquitto_passwd -b /mosquitto/config/passwd aperture '<APERTURE_MQTT_PASSWORD>'
+docker compose restart mosquitto
+```
+
+Then set `APERTURE_MQTT_USER=aperture` and `APERTURE_MQTT_PASS=<APERTURE_MQTT_PASSWORD>` in Aperture's `.env`
+(or use `MQTT_PASSWORD_FILE` pointing at a Docker secret instead of the plain value). Keep your existing
+TeslaMate user's ACL entry; adding an `acl_file` makes Mosquitto enforce it for every user.
+
 ### Access method setup
 
 | Overlay | Fill in | Guide |
