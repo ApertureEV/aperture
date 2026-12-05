@@ -29,6 +29,9 @@ pub struct Summary {
     pub drain_pct_per_day: f64,
     pub trips: usize,
     pub supercharger_sessions: usize,
+    /// Non-Tesla DC fast-charging sessions (CCS adapter).
+    pub dcfc_sessions: usize,
+    pub dcfc_cost: f64,
     pub capacity_start_kwh: f64,
     pub capacity_end_kwh: f64,
     pub odometer_start_km: f64,
@@ -41,6 +44,8 @@ pub struct MixKwh {
     pub home: f64,
     pub campus: f64,
     pub supercharger: f64,
+    /// Non-Tesla DC fast charging.
+    pub dcfc: f64,
 }
 
 fn r(v: f64, d: i32) -> f64 {
@@ -60,6 +65,7 @@ pub fn summarize(s: &Sim) -> Summary {
             ChargeSite::Home => mix.home += c.added,
             ChargeSite::Campus => mix.campus += c.added,
             ChargeSite::Supercharger => mix.supercharger += c.added,
+            ChargeSite::Dcfc => mix.dcfc += c.added,
         }
     }
     let mi = dist / KM_PER_MI;
@@ -83,14 +89,21 @@ pub fn summarize(s: &Sim) -> Summary {
         cost: r(cost, 2),
         cost_per_mi: r(cost / mi, 3),
         wall_wh_per_mi: r(used * 1000.0 / mi, 1),
-        mix_pct: MixKwh { home: r(mix.home / added * 100.0, 1), campus: r(mix.campus / added * 100.0, 1), supercharger: r(mix.supercharger / added * 100.0, 1) },
-        mix_kwh: MixKwh { home: r(mix.home, 1), campus: r(mix.campus, 1), supercharger: r(mix.supercharger, 1) },
+        mix_pct: MixKwh {
+            home: r(mix.home / added * 100.0, 1),
+            campus: r(mix.campus / added * 100.0, 1),
+            supercharger: r(mix.supercharger / added * 100.0, 1),
+            dcfc: r(mix.dcfc / added * 100.0, 1),
+        },
+        mix_kwh: MixKwh { home: r(mix.home, 1), campus: r(mix.campus, 1), supercharger: r(mix.supercharger, 1), dcfc: r(mix.dcfc, 1) },
         parked_drain_kwh: r(s.park_kwh, 1),
         sentry_kwh: r(s.sentry_kwh, 1),
         precondition_kwh: r(s.precond_kwh, 1),
         drain_pct_per_day: r((s.park_kwh) / days / cap_mid * 100.0, 2),
         trips: s.plan.trips.len(),
         supercharger_sessions: s.charges.iter().filter(|c| c.site == ChargeSite::Supercharger).count(),
+        dcfc_sessions: s.charges.iter().filter(|c| c.site == ChargeSite::Dcfc).count(),
+        dcfc_cost: r(s.charges.iter().filter(|c| c.site == ChargeSite::Dcfc).map(|c| c.cost).sum(), 2),
         capacity_start_kwh: r(s.capacity_start, 2),
         capacity_end_kwh: r(s.capacity_end, 2),
         odometer_start_km: r(s.drives.first().map_or(0.0, |d| d.start_km), 1),
@@ -107,9 +120,17 @@ impl Summary {
         println!("  charging          {:>8} sessions   {:.0} kWh added, {:.0} kWh used (wall {:.0} Wh/mi)", self.charges, self.energy_added_kwh, self.energy_used_kwh, self.wall_wh_per_mi);
         println!("  cost              {:>8.2} USD   {:.3} USD/mi", self.cost, self.cost_per_mi);
         println!(
-            "  charge mix (kWh)  home {:.0} ({:.1}%)  campus {:.0} ({:.1}%)  Supercharger {:.0} ({:.1}%)",
-            self.mix_kwh.home, self.mix_pct.home, self.mix_kwh.campus, self.mix_pct.campus, self.mix_kwh.supercharger, self.mix_pct.supercharger
+            "  charge mix (kWh)  home {:.0} ({:.1}%)  campus {:.0} ({:.1}%)  Supercharger {:.0} ({:.1}%)  other DC {:.0} ({:.1}%)",
+            self.mix_kwh.home,
+            self.mix_pct.home,
+            self.mix_kwh.campus,
+            self.mix_pct.campus,
+            self.mix_kwh.supercharger,
+            self.mix_pct.supercharger,
+            self.mix_kwh.dcfc,
+            self.mix_pct.dcfc
         );
+        println!("  other DC (CCS)    {:>8} sessions   {:.2} USD", self.dcfc_sessions, self.dcfc_cost);
         println!(
             "  parked drain      {:>8.0} kWh ({:.2} %/day; Sentry {:.0} kWh)   preconditioning {:.0} kWh",
             self.parked_drain_kwh, self.drain_pct_per_day, self.sentry_kwh, self.precondition_kwh

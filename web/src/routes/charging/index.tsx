@@ -1,27 +1,23 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { BatteryCharging, Coins, EvPlugCharging, Flash, Gift, MapPin } from 'iconoir-react'
-import { useChargeStats, useChargesInfinite, useGeofences } from '@/api/queries'
-import type { Bucket, ChargeStats, ChargeSummary } from '@/api/types'
+import { BatteryCharging, Coins, Flash, Gift, MapPin } from 'iconoir-react'
+import { useChargeStats, useChargingNetworks } from '@/api/queries'
+import type { Bucket, ChargeStats } from '@/api/types'
 import { useApp } from '@/hooks/app'
 import { Reveal } from '@/components/fx/reveal'
-import { AnimatedTabs } from '@/components/fx/animated-tabs'
 import { Card, CardBody, CardHeader } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
-import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/states'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { PageHeader } from '@/components/common/PageHeader'
-import { RecommendedChip } from '@/components/charging/PriceSuggestion'
-import { recommendedChip } from '@/lib/dcfc'
+import { SessionList } from '@/components/charging/SessionList'
+import { NetworkCompare, NetworksCard } from '@/components/charging/Networks'
 import { BucketTabs, PresetTabs, defaultBucket } from '@/components/common/RangeControls'
-import { InfiniteSentinel } from '@/components/common/InfiniteSentinel'
 import { EChart, axis, xaxis, baseOption, barSeries, lineSeries, tooltipCard, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
 import { ChartCard, ChartHeadline } from '@/components/charts/ChartCard'
 import { summarize } from '@/components/charts/options'
 import { bucketAxisLabels, bucketTitle, compactNumber, deltaVsAvg, niceScale, perBucket, tooltipBase } from '@/components/charts/theme'
-import { currencySymbol, duration, fmt, money, moneyPerKwh, num, placeName } from '@/lib/format'
+import { currencySymbol, duration, fmt, money, num } from '@/lib/format'
 import { presetRange, type RangePreset } from '@/lib/utils'
 import type { Units } from '@/lib/units'
 
@@ -33,6 +29,7 @@ function Charging() {
   const [bucket, setBucket] = useState<Bucket>('month')
   const range = useMemo(() => presetRange(preset), [preset])
   const stats = useChargeStats(carId, { ...range, bucket })
+  const networks = useChargingNetworks(carId, { ...range, bucket })
   const t = useChartTheme()
   const tot = stats.data?.totals
 
@@ -67,6 +64,12 @@ function Charging() {
             <StatTile label="Free energy" icon={<Gift />} loading={stats.isLoading} value={tot?.free_kwh} format={(v) => num(v)} unit="kWh" glow="var(--accent-2)" sub={car?.free_supercharging ? 'Free Supercharging' : tot && tot.avg_cost_per_kwh ? `≈ ${money(tot.free_kwh * tot.avg_cost_per_kwh, units.currency, { digits: 0 })} saved` : undefined} />
           </section>
           <section className="grid gap-5 lg:grid-cols-3">
+            <div className="min-w-0 lg:col-span-2">
+              <NetworksCard data={networks.data} loading={networks.isLoading} currency={units.currency} />
+            </div>
+            <NetworkCompare data={networks.data} loading={networks.isLoading} currency={units.currency} />
+          </section>
+          <section className="grid gap-5 lg:grid-cols-3">
             <div className="lg:col-span-2">
               <ChartCard title="Cost & energy" subtitle={`AC and DC energy (bars), cost (line) ${perBucket(bucket)}`} loading={stats.isLoading} empty={!stats.data?.buckets.length} emptyTitle="No charging in this range" height={340}>
                 {stats.data ? (
@@ -94,7 +97,7 @@ function Charging() {
           </section>
         </>
       )}
-      <SessionList carId={carId} range={range} units={units} />
+      <SessionList carId={carId} range={range} units={units} networks={networks.data?.networks} />
     </Reveal>
   )
 }
@@ -250,105 +253,5 @@ function LocationsTable({ stats, loading, units }: { stats: ChargeStats | undefi
         )}
       </CardBody>
     </Card>
-  )
-}
-
-type KindFilter = 'all' | 'ac' | 'dc'
-
-function SessionList({ carId, range, units }: { carId: number | undefined; range: { from?: string; to?: string }; units: Units }) {
-  const [kind, setKind] = useState<KindFilter>('all')
-  const [fence, setFence] = useState<string>('all')
-  const geofences = useGeofences()
-  const q = useChargesInfinite(carId, { ...range, kind: kind === 'all' ? null : kind, geofence_id: fence === 'all' ? null : Number(fence) })
-  const items = q.data?.pages.flatMap((p) => p.items) ?? []
-  return (
-    <Card data-reveal>
-      <CardHeader
-        title="Sessions"
-        icon={<EvPlugCharging />}
-        action={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <AnimatedTabs
-              size="sm"
-              ariaLabel="Charger type"
-              value={kind}
-              onChange={setKind}
-              options={[
-                { value: 'all', label: 'All' },
-                { value: 'ac', label: 'AC' },
-                { value: 'dc', label: 'DC' },
-              ]}
-            />
-            <Select
-              ariaLabel="Location"
-              className="h-8 w-40 text-xs"
-              value={fence}
-              onValueChange={setFence}
-              options={[{ value: 'all', label: 'All locations' }, ...(geofences.data ?? []).map((g) => ({ value: String(g.id), label: g.name }))]}
-            />
-          </div>
-        }
-      />
-      <CardBody className="px-2 sm:px-3">
-        {q.isLoading ? (
-          <div className="space-y-2 p-2">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <Skeleton key={i} className="h-16" />
-            ))}
-          </div>
-        ) : q.isError ? (
-          <ErrorState error={q.error} onRetry={() => q.refetch()} />
-        ) : !items.length ? (
-          <EmptyState icon={<EvPlugCharging />} title="No charging sessions" hint="Try a wider date range or different filters." />
-        ) : (
-          <>
-            <ul className="divide-y divide-line">
-              {items.map((c) => (
-                <SessionRow key={c.id} c={c} units={units} />
-              ))}
-            </ul>
-            <InfiniteSentinel hasMore={!!q.hasNextPage} loading={q.isFetchingNextPage} onMore={() => void q.fetchNextPage()} />
-          </>
-        )}
-      </CardBody>
-    </Card>
-  )
-}
-
-function SessionRow({ c, units }: { c: ChargeSummary; units: Units }) {
-  const date = new Date(c.start_date)
-  const free = c.cost === 0
-  return (
-    <li>
-      <Link to="/charging/$id" params={{ id: String(c.id) }} className="flex items-center gap-3 rounded-lg px-3 py-3 transition-colors duration-[250ms] hover:bg-inset">
-        <div className="w-11 shrink-0 text-center leading-tight">
-          <div className="text-[10px] uppercase text-subtle">{date.toLocaleDateString(undefined, { month: 'short' })}</div>
-          <div className="text-lg font-semibold tabular">{date.getDate()}</div>
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="truncate text-sm font-medium">{placeName(c.place)}</span>
-            {c.kind ? <Badge tone="neutral">{c.kind.toUpperCase()}</Badge> : null}
-          </div>
-          <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-subtle tabular">
-            <span>
-              {fmt.pct(c.start_battery_level)} → {fmt.pct(c.end_battery_level)}
-            </span>
-            <span>{duration(c.duration_min)}</span>
-            <span className="hidden sm:inline">max {fmt.kw(c.power_max_kw)}</span>
-          </div>
-        </div>
-        <div className="shrink-0 text-right tabular">
-          <div className="flex items-center justify-end gap-2 text-sm font-semibold">
-            <RecommendedChip c={c} />
-            {recommendedChip(c) ? null : free ? <span className="text-ok">Free</span> : money(c.cost, units.currency)}
-          </div>
-          <div className="text-xs text-subtle">
-            {fmt.kwh(c.energy_added_kwh)}
-            <span className="hidden sm:inline"> · {c.cost_per_kwh != null ? moneyPerKwh(c.cost_per_kwh, units.currency) : ''}</span>
-          </div>
-        </div>
-      </Link>
-    </li>
   )
 }

@@ -18,10 +18,11 @@ import { rangeHandlers } from './range'
 import { fleetHandlers, mockEgress } from './fleet'
 import { MOCK_TMAPI_HOST, mirrorHandlers, mockSource } from './mirror'
 import {
-  car, charges, chargeDetail, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, DS, ensureReplay, geofences, allocGeofenceId,
+  car, charges, chargeDetail, chargeSamples, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, DS, ensureReplay, geofences, allocGeofenceId,
   haversineKm, liveStateAt, mockPhase, odometerKm, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
 } from './data'
 import { monthHeat, monthSpan } from './dataset'
+import { bucketStart, chargingNetworks, networkCurve } from './networks'
 
 const API = API_BASE
 
@@ -75,23 +76,6 @@ function paginate<T>(items: T[], url: URL): Page<T> {
   return { items: slice, next_cursor: next }
 }
 
-function bucketStart(iso: string, b: Bucket): string {
-  const d = new Date(iso)
-  const y = d.getUTCFullYear()
-  const m = d.getUTCMonth()
-  switch (b) {
-    case 'day':
-      return new Date(Date.UTC(y, m, d.getUTCDate())).toISOString()
-    case 'week': {
-      const day = (d.getUTCDay() + 6) % 7 // Monday = 0
-      return new Date(Date.UTC(y, m, d.getUTCDate() - day)).toISOString()
-    }
-    case 'month':
-      return new Date(Date.UTC(y, m, 1)).toISOString()
-    case 'year':
-      return new Date(Date.UTC(y, 0, 1)).toISOString()
-  }
-}
 const parseBucket = (v: string | null): Bucket => (v === 'day' || v === 'week' || v === 'year' ? v : 'month')
 const sumOrNull = (xs: (number | null)[]) => {
   const known = xs.filter((x): x is number => x != null)
@@ -731,6 +715,25 @@ export const handlers = [
     const r = range(url)
     return HttpResponse.json(chargeStats(charges.map((c) => c.summary).filter((c) => inRange(c.start_date, r)), parseBucket(url.searchParams.get('bucket'))))
   }),
+  http.get(`${API}/cars/:id/charges/networks`, async ({ params, request }) => {
+    await latency()
+    const g = carGuard(params.id)
+    if (g) return g
+    const url = new URL(request.url)
+    const r = range(url)
+    return HttpResponse.json(chargingNetworks(charges.map((c) => c.summary).filter((c) => inRange(c.start_date, r)), parseBucket(url.searchParams.get('bucket'))))
+  }),
+  http.get(`${API}/cars/:id/charges/networks/:key/curve`, async ({ params, request }) => {
+    await latency()
+    const g = carGuard(params.id)
+    if (g) return g
+    const key = String(params.key)
+    if (!/^[a-z0-9_]{1,40}$/.test(key)) return err(400, 'bad_request', 'invalid network key')
+    const r = range(new URL(request.url))
+    const list = charges.map((c) => c.summary).filter((c) => c.network?.key === key && inRange(c.start_date, r))
+    const samples = new Map(await Promise.all(list.map(async (c) => [c.id, await chargeSamples(c.id)] as const)))
+    return HttpResponse.json(networkCurve(key, list, samples))
+  }),
   http.get(`${API}/cars/:id/charges`, async ({ params, request }) => {
     await latency()
     const g = carGuard(params.id)
@@ -739,8 +742,10 @@ export const handlers = [
     const r = range(url)
     const gid = url.searchParams.get('geofence_id')
     const kind = url.searchParams.get('kind')
+    const network = url.searchParams.get('network')
     const list = chargeList().filter(
-      (c) => inRange(c.start_date, r) && (gid == null || c.place.geofence_id === Number(gid)) && (kind == null || c.kind === kind),
+      (c) =>
+        inRange(c.start_date, r) && (gid == null || c.place.geofence_id === Number(gid)) && (kind == null || c.kind === kind) && (network == null || c.network?.key === network),
     )
     return HttpResponse.json(paginate(list, url))
   }),

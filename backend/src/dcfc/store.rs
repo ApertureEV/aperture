@@ -623,10 +623,15 @@ fn same_money(a: f64, b: f64) -> bool {
 }
 
 /// Fills `cost_source` overrides (`manual`, `schedule`, `dcfc`, `tesla`), `price_suggestion` and
-/// `tesla_bill` for the given summaries. Missing tables (e.g. `APERTURE_NO_MIGRATE`) are not an error.
+/// `tesla_bill` for the given summaries, then classifies each `network`. Missing tables (e.g.
+/// `APERTURE_NO_MIGRATE`) are not an error.
 pub async fn annotate(pool: &AppDb, items: &mut [ChargeSummary]) {
     annotate_dcfc(pool, items).await;
     crate::fleet::store::annotate(pool, items).await;
+    // The network depends on the Tesla bill and the DCFC suggestion filled above.
+    for c in items.iter_mut() {
+        c.network = crate::networks::classify(c);
+    }
 }
 
 async fn annotate_dcfc(pool: &AppDb, items: &mut [ChargeSummary]) {

@@ -21,80 +21,80 @@
     "wheel_type": "Pinwheel18",
     "year": 2022
   },
-  "files_total_bytes": 10074109,
+  "files_total_bytes": 10147689,
   "generator": "tools/demo-gen",
   "months": [
     {
-      "charges": 25,
+      "charges": 23,
       "drives": 132,
       "month": "2025-11",
-      "positions": 17380
-    },
-    {
-      "charges": 25,
-      "drives": 124,
-      "month": "2025-12",
-      "positions": 15650
-    },
-    {
-      "charges": 19,
-      "drives": 139,
-      "month": "2026-01",
-      "positions": 18502
-    },
-    {
-      "charges": 20,
-      "drives": 129,
-      "month": "2026-02",
-      "positions": 15653
-    },
-    {
-      "charges": 23,
-      "drives": 128,
-      "month": "2026-03",
-      "positions": 19830
-    },
-    {
-      "charges": 26,
-      "drives": 141,
-      "month": "2026-04",
-      "positions": 20364
+      "positions": 17216
     },
     {
       "charges": 22,
+      "drives": 124,
+      "month": "2025-12",
+      "positions": 15276
+    },
+    {
+      "charges": 20,
+      "drives": 139,
+      "month": "2026-01",
+      "positions": 18455
+    },
+    {
+      "charges": 14,
+      "drives": 129,
+      "month": "2026-02",
+      "positions": 16090
+    },
+    {
+      "charges": 30,
+      "drives": 128,
+      "month": "2026-03",
+      "positions": 19890
+    },
+    {
+      "charges": 25,
+      "drives": 141,
+      "month": "2026-04",
+      "positions": 20796
+    },
+    {
+      "charges": 30,
       "drives": 115,
       "month": "2026-05",
-      "positions": 13788
+      "positions": 14076
     },
     {
       "charges": 28,
       "drives": 117,
       "month": "2026-06",
-      "positions": 18699
+      "positions": 19517
     },
     {
       "charges": 20,
       "drives": 112,
       "month": "2026-07",
-      "positions": 15014
+      "positions": 15547
+    },
+    {
+      "charges": 21,
+      "drives": 114,
+      "month": "2026-08",
+      "positions": 14327
     },
     {
       "charges": 28,
-      "drives": 114,
-      "month": "2026-08",
-      "positions": 14030
-    },
-    {
-      "charges": 24,
       "drives": 126,
       "month": "2026-09",
-      "positions": 17148
+      "positions": 17018
     },
     {
-      "charges": 24,
+      "charges": 22,
       "drives": 133,
       "month": "2026-10",
-      "positions": 19176
+      "positions": 19344
     }
   ],
   "persona": "Fictional UT Austin student (18–23): part-time Starbucks barista, gym most evenings, slightly heavy foot. All people and the home location are invented.",
@@ -232,30 +232,34 @@
   "summary": {
     "capacity_end_kwh": 71.66,
     "capacity_start_kwh": 72.68,
-    "charges": 284,
-    "cost": 403.94,
-    "cost_per_mi": 0.06,
+    "charges": 283,
+    "cost": 484.49,
+    "cost_per_mi": 0.072,
+    "dcfc_cost": 124.86,
+    "dcfc_sessions": 14,
     "distance_km": 10839.7,
     "distance_mi": 6735.5,
-    "drain_pct_per_day": 1.16,
-    "drive_energy_kwh": 2009.7,
+    "drain_pct_per_day": 1.07,
+    "drive_energy_kwh": 2010.8,
     "drives": 1510,
-    "energy_added_kwh": 2436.0,
-    "energy_used_kwh": 2674.3,
+    "energy_added_kwh": 2415.2,
+    "energy_used_kwh": 2639.7,
     "mix_kwh": {
-      "campus": 92.6,
-      "home": 2213.3,
-      "supercharger": 130.1
+      "campus": 195.5,
+      "dcfc": 227.1,
+      "home": 1867.6,
+      "supercharger": 125.0
     },
     "mix_pct": {
-      "campus": 3.8,
-      "home": 90.9,
-      "supercharger": 5.3
+      "campus": 8.1,
+      "dcfc": 9.4,
+      "home": 77.3,
+      "supercharger": 5.2
     },
     "odometer_end_km": 30081.7,
     "odometer_start_km": 19242.1,
-    "parked_drain_kwh": 305.9,
-    "precondition_kwh": 115.3,
+    "parked_drain_kwh": 282.6,
+    "precondition_kwh": 117.0,
     "purposes": [
       [
         "class",
@@ -310,12 +314,12 @@
         179
       ]
     ],
-    "sentry_kwh": 112.6,
-    "supercharger_sessions": 10,
+    "sentry_kwh": 86.8,
+    "supercharger_sessions": 8,
     "trips": 3,
-    "wall_wh_per_mi": 397.1,
-    "wh_per_km": 185.4,
-    "wh_per_mi": 298.4
+    "wall_wh_per_mi": 391.9,
+    "wh_per_km": 185.5,
+    "wh_per_mi": 298.5
   },
   "timezone": "America/Chicago",
   "trips": [
