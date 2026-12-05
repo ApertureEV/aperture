@@ -223,9 +223,10 @@ async fn read_endpoints() {
     assert_eq!(gf.len(), 5);
     assert_keys(&gf[0], &[
         "id", "name", "latitude", "longitude", "radius", "billing_type", "cost_per_unit", "session_fee",
-        "inserted_at", "updated_at", "stats", "tariff",
+        "inserted_at", "updated_at", "stats", "tariff", "origin",
     ]);
     assert!(gf[0]["tariff"].is_null());
+    assert!(gf.iter().all(|g| g["origin"] == "teslamate"), "TeslaMate mode: every geofence is TeslaMate's");
     let home = gf.iter().find(|g| g["name"] == "Home").unwrap();
     assert_eq!(home["stats"]["charges"], 1);
     assert_eq!(home["stats"]["drives_start"], 2);
