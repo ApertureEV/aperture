@@ -2422,8 +2422,8 @@ export interface components {
             driver_id: number;
             /** Format: int64 */
             car_id: number;
-            /** @description `"teslamate"`. TODO(#55): use vehicle::VehicleSource after rebase. */
-            source: string;
+            /** @description Which data provider records the car. */
+            source: components["schemas"]["ProviderId"];
             /** Format: date-time */
             start: string;
             /**

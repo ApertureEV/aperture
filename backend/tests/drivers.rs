@@ -1,6 +1,8 @@
 //! Driver profiles and clock-in/out assignments against the throwaway Postgres
 //! (see `scripts/test-db.sh`). Skipped unless `TEST_DATABASE_URL` is set. Fake data only.
 
+mod common;
+
 use std::{collections::HashMap, sync::Arc};
 
 use aperture::{AppState, build_router, config::Config, mqtt::LiveHub, settings::KvStore};
@@ -36,8 +38,9 @@ async fn app(pool: &PgPool, extra: &[(&str, &str)]) -> Router {
     .collect();
     m.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
-    let kv = KvStore::init(Some(pool.clone()), false).await;
-    build_router(AppState::new(cfg, Some(pool.clone()), Arc::new(LiveHub::new()), kv))
+    let app = common::app_db(pool).await;
+    let kv = KvStore::init(Some(app.clone()), false).await;
+    build_router(AppState::with_app_db(cfg, Some(pool.clone()), Some(app), Arc::new(LiveHub::new()), kv))
 }
 
 async fn send(app: &Router, method: Method, uri: &str, body: Option<Value>, csrf: bool) -> (StatusCode, Value) {
@@ -72,18 +75,23 @@ fn code(v: &Value) -> &str {
 }
 
 async fn reset(pool: &PgPool) {
+    let app = common::app_db(pool).await;
     for q in ["DELETE FROM aperture.driver_assignments", "DELETE FROM aperture.drivers"] {
-        let _ = sqlx::query(q).execute(pool).await; // tables may not exist before the first request
+        let _ = sqlx::query(q).execute(app.pg()).await; // tables may not exist before the first request
     }
     for id in [CAR_A, CAR_B] {
         sqlx::query("DELETE FROM cars WHERE id = $1").bind(id as i16).execute(pool).await.unwrap();
+        sqlx::query("DELETE FROM car_settings WHERE id = $1").bind(id).execute(pool).await.unwrap();
+        // One car_settings row per car (TeslaMate: cars.settings_id is unique).
+        sqlx::query("INSERT INTO car_settings (id, free_supercharging) VALUES ($1, false)").bind(id).execute(pool).await.unwrap();
         sqlx::query(
             "INSERT INTO cars (id, eid, vid, model, efficiency, inserted_at, updated_at, name, settings_id, display_priority, vin) \
-             VALUES ($1, $2, $2, '3', 0.15, '2021-04-01 00:00:00', '2021-04-01 00:00:00', 'Demo', 1, 9, $3)",
+             VALUES ($1, $2, $2, '3', 0.15, '2021-04-01 00:00:00', '2021-04-01 00:00:00', 'Demo', $4, 9, $3)",
         )
         .bind(id as i16)
         .bind(9_100_000 + id)
         .bind(format!("5YJ3E1EA0XF0000{id}"))
+        .bind(id)
         .execute(pool)
         .await
         .unwrap();
@@ -91,10 +99,12 @@ async fn reset(pool: &PgPool) {
 }
 
 async fn cleanup(pool: &PgPool) {
-    let _ = sqlx::query("DELETE FROM aperture.driver_assignments").execute(pool).await;
-    let _ = sqlx::query("DELETE FROM aperture.drivers").execute(pool).await;
+    let app = common::app_db(pool).await;
+    let _ = sqlx::query("DELETE FROM aperture.driver_assignments").execute(app.pg()).await;
+    let _ = sqlx::query("DELETE FROM aperture.drivers").execute(app.pg()).await;
     for id in [CAR_A, CAR_B] {
         sqlx::query("DELETE FROM cars WHERE id = $1").bind(id as i16).execute(pool).await.unwrap();
+        sqlx::query("DELETE FROM car_settings WHERE id = $1").bind(id).execute(pool).await.unwrap();
     }
 }
 

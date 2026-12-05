@@ -15,7 +15,7 @@ use tokio::sync::Mutex;
 
 use self::store::{AssignmentRow, DriverRow};
 
-/// Which data provider records the car. TODO(#55): use vehicle::VehicleSource after rebase.
+/// Which data provider records the car (stored as text; see `ProviderId`).
 pub const SOURCE_TESLAMATE: &str = "teslamate";
 
 #[derive(Serialize, Debug, Clone, utoipa::ToSchema)]
@@ -37,8 +37,8 @@ pub struct DriverAssignment {
     pub id: i64,
     pub driver_id: i64,
     pub car_id: i64,
-    /// `"teslamate"`. TODO(#55): use vehicle::VehicleSource after rebase.
-    pub source: String,
+    /// Which data provider records the car.
+    pub source: crate::garage::ProviderId,
     pub start: DateTime<Utc>,
     /// `null` = still clocked in.
     pub end: Option<DateTime<Utc>>,
@@ -62,7 +62,8 @@ impl From<AssignmentRow> for DriverAssignment {
             id: r.id,
             driver_id: r.driver_id,
             car_id: r.car_id,
-            source: r.source,
+            // Only TeslaMate cars can be assigned today (rows are written with SOURCE_TESLAMATE).
+            source: crate::garage::ProviderId::Teslamate,
             start: r.start_at,
             end: r.end_at,
             note: r.note,

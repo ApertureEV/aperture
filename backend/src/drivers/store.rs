@@ -34,10 +34,7 @@ const DDL: &[&str] = &[
 ];
 
 pub async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
-    for q in DDL {
-        sqlx::query(*q).execute(pool).await?;
-    }
-    Ok(())
+    crate::db::run_ddl(pool, DDL).await
 }
 
 /// Arbitrary constant key of the advisory lock that serializes assignment writes.

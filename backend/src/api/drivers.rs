@@ -25,9 +25,9 @@ const DEFAULT_LIMIT: i64 = 50;
 
 type Pool<'a> = &'a sqlx::PgPool;
 
-/// The pool, with the driver tables created (once) unless `APERTURE_NO_MIGRATE`.
+/// Aperture's own database, with the driver tables created (once) unless `APERTURE_NO_MIGRATE`.
 async fn pool(st: &AppState) -> ApiResult<Pool<'_>> {
-    let pool = st.pool()?;
+    let pool = st.app_pool()?.pg();
     if !drivers::ensure_schema(pool, st.cfg.no_migrate).await {
         return Err(AppError::db_unavailable());
     }
