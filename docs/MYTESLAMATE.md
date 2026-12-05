@@ -150,7 +150,8 @@ APERTURE_TMAPI_AUTH=bearer        # TeslaMateApi's API_TOKEN goes in secrets/tma
 |---|---|
 | Drives, charging, maps, heat maps, Insights, stats | Yes, from Aperture's copy |
 | Live status (battery, charging, location) | Yes, polled from the TeslaMate API every 30 s while the app is open, otherwise every 5 min |
-| Geofences, charge costs, tariffs, Tesla bills | Edits are **local only**: saved in Aperture's copy, never sent to MyTeslaMate. A later sync doesn't overwrite them |
+| Charge costs, tariffs, Tesla bills | Edits are **local only**: saved in Aperture's copy, never sent to MyTeslaMate. A later sync doesn't overwrite them |
+| Geofences | Local only today ("Aperture only"). Synced with TeslaMate only with a TeslaMateApi that has geofence support, which isn't released yet: see [Geofences](#geofences) |
 | TPMS (tire pressure) history | No: the TeslaMate API doesn't provide it |
 | Sleep and vampire-drain stats | Only for the time Aperture has been running (state changes are recorded as Aperture sees them) |
 | Positions outside drives | No |
@@ -163,6 +164,33 @@ in Settings runs the next batch right away. Until a drive's route arrives, it sh
 
 **Ultra Secure Mode** blocks the MyTeslaMate host like any other external host; Settings → MyTeslaMate says so and
 syncing pauses. The in-app test reports it too.
+
+## Geofences
+
+> **Depends on an unreleased TeslaMateApi change.** Geofence endpoints for TeslaMateApi are a *proposed* upstream
+> change and aren't in any released TeslaMateApi yet. MyTeslaMate's TeslaMate API doesn't offer them either. Until
+> your TeslaMateApi has them, Aperture works exactly as before: geofences stay in Aperture.
+
+Aperture checks on every sync what your TeslaMateApi can do and shows it on the Geofences page:
+
+| State | When | What you see |
+|---|---|---|
+| **Aperture only** | Your TeslaMateApi has no geofence endpoints (every released version, MyTeslaMate today) | Geofences live in Aperture's copy only. Drives and charges get the geofence that contains them after each sync, the way TeslaMate would assign them. TeslaMate itself never sees these geofences. |
+| **Synced with TeslaMate** | Your TeslaMateApi has geofence support and geofence editing is on | Aperture shows TeslaMate's own geofences. Creating, editing or deleting one, or switching a time-of-use schedule on or off (which clears or restores its flat price), changes it in TeslaMate first. If TeslaMate refuses or can't be reached, Aperture shows the error and changes nothing. |
+| **Synced, view-only** | Geofence support is there, but editing is off | TeslaMate's geofences are shown but can't be edited. The page shows "Turn on geofence editing in your TeslaMateApi (ENABLE_GEOFENCE_WRITES)". |
+
+**Turning on editing:** geofence writes are off by default in a TeslaMateApi that has geofence support. Start it
+with `ENABLE_GEOFENCE_WRITES=true` (and, as for its car commands, its `API_TOKEN`). Aperture notices on the next sync
+(within 5 minutes, or press **Sync now**). It also notices right away if a change is refused.
+
+**Geofences you made in Aperture before syncing** stay. They're marked **Aperture only**, and with editing on each
+one has a **Copy to TeslaMate** button. If one of them has the same number (id) as a TeslaMate geofence, Aperture
+gives it a new number. Its drives, charges, schedule and parking-privacy setting move with it, so nothing is lost.
+
+**What TeslaMate is told and when:** a change made through Aperture updates TeslaMate's geofences and re-links
+TeslaMate's drives and charges right away, and new drives and charges use it at once. TeslaMate's live "current
+geofence" for a parked car only updates when the car next moves, because the TeslaMateApi can't notify TeslaMate
+itself.
 
 ## API Access: Supercharger bills (optional)
 

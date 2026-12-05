@@ -1702,7 +1702,9 @@ endpoints. A **proposed, not yet released** TeslaMateApi change adds them: `GET`
 `GET`/`PUT`/`DELETE /api/v1/geofences/:id`. Geofence JSON `{geofence_id, name, latitude, longitude, radius (m,
 1..4999), billing_type, cost_per_unit, session_fee, inserted_at, updated_at}`; list `{"data":{"geofences":[…]}}`, one /
 create / update `{"data":{"geofence":{…}}}`, delete `{"data":{"geofence_id":1}}`; `PUT` fields are optional (omitted =
-unchanged). Writes are off unless the TeslaMateApi runs with `ENABLE_GEOFENCE_WRITES=true` (else 403
+unchanged). Create answers 201 (Aperture accepts any 2xx); unknown/bad id → 404 `geofence not found`; invalid body →
+400 (the message may name several fields), over 64 KiB → 413, database errors → 500; the list is ordered by
+`name COLLATE "C"`, then id. Writes are off unless the TeslaMateApi runs with `ENABLE_GEOFENCE_WRITES=true` (else 403
 `{"error":"geofence writes are disabled (set ENABLE_GEOFENCE_WRITES=true)"}`) and use the same auth as its command
 endpoints; each write reassigns TeslaMate's drives and charges like TeslaMate's own `Locations.apply_geofence`.
 Aperture uses them when present and keeps today's behaviour otherwise (`backend/src/mirror/geofences.rs`, the write
