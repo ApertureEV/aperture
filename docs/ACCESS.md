@@ -29,6 +29,7 @@ For everything Aperture itself may contact (DCFC Tracker, the AI provider, ntfy,
 
 The default and most private option. Overlay: [`deploy/compose/compose.tailscale.yml`](../deploy/compose/compose.tailscale.yml).
 
+0. Enable **HTTPS Certificates** for your tailnet (admin console, DNS page). `tailscale serve` needs them to issue the `*.ts.net` certificate.
 1. Create a Tailscale auth key and set `TS_AUTHKEY` in `deploy/compose/.env`.
 2. `docker compose -f compose.yml -f compose.tailscale.yml up -d` (full steps: [`deploy/compose/README.md`](../deploy/compose/README.md#install)).
 3. Open `https://aperture.<your-tailnet>.ts.net`.

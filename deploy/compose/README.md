@@ -46,6 +46,7 @@ TeslaMate keeps running as its own compose project. Aperture is a second project
 # 1. Get the files and fill in the settings
 git clone https://github.com/ApertureEV/aperture.git && cd aperture/deploy/compose
 cp .env.example .env && cp ../../egress-proxy/allowlist.example.toml allowlist.toml
+chmod 644 allowlist.toml   # the egress proxy runs as UID 65532 and must be able to read it (not secret)
 mkdir -p state tiles && sudo chown 65532:65532 state
 # Master key for encryption at rest (docs/SECRETS.md). Back it up separately from state/.
 mkdir -p secrets && docker run --rm ghcr.io/apertureev/aperture keygen > secrets/master.key
@@ -64,6 +65,8 @@ docker compose exec -T database psql -U teslamate teslamate \
   -v pw="'<TESLAMATE_DB_PASS from .env>'" < /path/to/aperture/deploy/sql/aperture-role.sql
 docker compose up -d
 ```
+
+**Tailscale prerequisites:** HTTPS certificates must be enabled for your tailnet (admin console, DNS page, "HTTPS Certificates"), or `tailscale serve` can't issue the `*.ts.net` certificate. **File permissions:** `allowlist.toml` must be readable by UID 65532 (`chmod 644`, it holds no secrets); under a strict umask the proxy fails with `Permission denied` and `aperture` never starts (`aperture-egress is unhealthy`).
 
 Then open `https://aperture.<your-tailnet>.ts.net` (or your Pangolin / Cloudflare hostname). Aperture starts without the
 database and connects on demand once step 3 is done. If you already have a `docker-compose.override.yml` in the TeslaMate folder, merge
