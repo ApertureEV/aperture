@@ -95,8 +95,8 @@ fn select_sql(rk: RangeKind) -> String {
          LEFT JOIN LATERAL ( \
            SELECT count(*) AS n, bool_or(ch.fast_charger_present) AS fc_present, \
                   max(ch.charger_phases) AS phases, \
-                  mode() WITHIN GROUP (ORDER BY ch.fast_charger_brand) AS brand, \
-                  mode() WITHIN GROUP (ORDER BY ch.fast_charger_type) AS ftype, \
+                  mode() WITHIN GROUP (ORDER BY NULLIF(ch.fast_charger_brand, '<invalid>')) AS brand, \
+                  mode() WITHIN GROUP (ORDER BY NULLIF(ch.fast_charger_type, '<invalid>')) AS ftype, \
                   max(ch.charger_power)::float8 AS power_max \
            FROM charges ch WHERE ch.charging_process_id = cp.id AND ch.charger_power > 0 \
          ) agg ON true \

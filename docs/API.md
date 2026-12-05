@@ -138,7 +138,7 @@ interface AppSettings { currency: string /* ISO 4217, default "USD" */; heatmap_
 interface Car {
   id: number; name: string | null; model: string | null; trim_badging: string | null;
   vin: string | null /* MASKED: "***********" + the last 6 characters; the full VIN is never returned */;
-  efficiency: number | null /* kWh/km from cars.efficiency */;
+  efficiency: number | null /* kWh per rated km: cars.efficiency, else the median of this car's charges (kWh added / rated km gained), else the spec's rated Wh/km ÷ 1000 */;
   exterior_color: string | null; wheel_type: string | null;
   free_supercharging: boolean;
   battery_capacity_kwh: number | null; // estimate: from recent charges, (energy_added / ΔSoC%) × 100, median of last 20 with ΔSoC ≥ 20; else null
@@ -255,7 +255,7 @@ interface DriveSummary {
   distance_km: number | null; speed_max: number | null; power_max: number | null; power_min: number | null;
   start_battery_level: number | null; end_battery_level: number | null;
   start_range_km: number | null; end_range_km: number | null /* preferred_range */;
-  energy_kwh: number | null /* (start_range - end_range) × car.efficiency */;
+  energy_kwh: number | null /* (start_range - end_range) × Car.efficiency (with its fallbacks) */;
   efficiency_wh_km: number | null; outside_temp_avg: number | null; inside_temp_avg: number | null;
   ascent: number | null; descent: number | null;
 }

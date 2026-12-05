@@ -164,7 +164,7 @@ pub fn efficiency(rated_wh_km: Option<f64>, distance_km: f64, energy_kwh: f64) -
     }
 }
 
-/// Lifetime driving distance and battery-side energy (`(start − end range) × cars.efficiency`).
+/// Lifetime driving distance and battery-side energy (`(start − end range) × kWh/km`, see `db::cars::efficiency`).
 pub async fn load_efficiency(pool: &PgPool, car_id: i64, rated_wh_km: Option<f64>) -> Result<EfficiencyCheck, sqlx::Error> {
     let r = match db::range_kind(pool).await? {
         RangeKind::Rated => "rated",
@@ -173,12 +173,13 @@ pub async fn load_efficiency(pool: &PgPool, car_id: i64, rated_wh_km: Option<f64
     let (km, kwh): (f64, f64) = sqlx::query_as(crate::sqlf!(
         "SELECT COALESCE(sum(x.km) FILTER (WHERE x.kwh IS NOT NULL), 0)::float8, COALESCE(sum(x.kwh), 0)::float8 FROM ( \
            SELECT d.distance::float8 AS km, \
-                  CASE WHEN d.distance > 0 THEN ((d.start_{r}_range_km - d.end_{r}_range_km) * c.efficiency)::float8 END AS kwh \
-           FROM drives d JOIN cars c ON c.id = d.car_id \
+                  CASE WHEN d.distance > 0 THEN (d.start_{r}_range_km - d.end_{r}_range_km)::float8 * $2::float8 END AS kwh \
+           FROM drives d \
            WHERE d.car_id = $1 AND d.end_date IS NOT NULL \
          ) x"
     ))
     .bind(car_id)
+    .bind(db::cars::efficiency(pool, car_id).await?)
     .fetch_one(pool)
     .await?;
     Ok(efficiency(rated_wh_km, km, kwh))
