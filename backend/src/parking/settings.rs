@@ -5,7 +5,8 @@ use serde_json::Value;
 
 use crate::settings::KvStore;
 
-const KEY: &str = "parking";
+/// `aperture.settings` key.
+pub const KEY: &str = "parking";
 pub const MAX_HIDDEN: usize = 50;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
