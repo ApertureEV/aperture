@@ -43,13 +43,13 @@ describe('Settings → Data source', () => {
     }
   })
 
-  it('self-hosted TeslaMateApi: host, auth + login, masked token, connection, last sync, progress and Sync now', async () => {
+  it('self-hosted TeslaMateApi: host, auth + login, password status, connection, last sync, progress and Sync now', async () => {
     const html = await render(health('teslamateapi'), mirror())
     expect(html).toContain('data-data-source="teslamateapi"')
     expect(html).toContain('>TeslaMateApi<')
     expect(html).not.toContain('mirror<')
     expect(html).toContain('Basic Auth · aperture')
-    expect(html).toContain('••••x7Qe')
+    expect(html).toContain('data-key-status'); expect(html).not.toContain('x7Qe') // never part of a secret (#54)
     expect(html).toContain('Reachable')
     expect(html).toContain('1,234 of 3,000')
     expect(html).toContain('310 of 820')

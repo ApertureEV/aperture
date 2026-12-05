@@ -17,12 +17,12 @@ import { ErrorState } from '@/components/ui/states'
 import { dateTime, money, num } from '@/lib/format'
 import {
   MYTESLAMATE_TOKEN_URL, PROVIDER_FACTS, TESLA_REGIONS, blockedReason, choiceOf, fsdLine, isTeslaDirect, maskedToken, providerFor, providerHosts,
-  regionOf, sessionStatusLabel, sessionStatusTone, sessionsLine, statusLine, tokenLabel, tokenReadOnlyReason, type ProviderChoice, type TeslaRegion,
+  regionOf, sessionStatusLabel, sessionStatusTone, sessionsLine, statusLine, tokenEnvVar, tokenLabel, tokenReadOnlyReason, type ProviderChoice, type TeslaRegion,
 } from '@/lib/fleet'
 import { cn } from '@/lib/utils'
-import { BlockedNotice, NavRow, SaveState, SettingsGroup, SettingsRow, shows, type Part } from './ios'
+import { BlockedNotice, KeyStatus, NavRow, SaveState, SettingsGroup, SettingsRow, shows, useUiSecrets, type Part } from './ios'
 import { sectionPath } from '@/lib/settingsNav'
-import { isExternal, saveErrorMessage, sourceBadge, sourceLabel } from '@/lib/secrets'
+import { envOnlyHint, isExternal, saveErrorMessage, sourceBadge, sourceLabel } from '@/lib/secrets'
 
 function Row({ label, hint, children, sid }: { label: string; hint?: React.ReactNode; children: React.ReactNode; sid?: string }) {
   return (
@@ -290,11 +290,34 @@ function Comparison({ choice }: { choice: ProviderChoice }) {
 function TokenRow({ s, provider, update }: { s: TeslaFleetSettings; provider: FleetProviderInfo | undefined; update: Update }) {
   const [token, setToken] = useState('')
   const [editing, setEditing] = useState(false)
+  const uiSecrets = useUiSecrets()
   const readOnly = tokenReadOnlyReason(s)
   const label = tokenLabel(provider)
   const showInput = !readOnly && (!s.token.configured || editing)
   const tokenUrl = s.provider === 'myteslamate' ? MYTESLAMATE_TOKEN_URL : provider?.token_url
   const envConflict = update.error instanceof ApiError && update.error.code === 'key_set_via_env'
+  if (!uiSecrets) {
+    // #54: the token comes from the environment; status only.
+    return (
+      <Row
+        sid="tesla.token"
+        label={label}
+        hint={
+          <>
+            {envOnlyHint(tokenEnvVar(s.provider), s.token)}
+            {tokenUrl ? (
+              <>
+                {' '}
+                <ExtLink href={tokenUrl}>Get a token</ExtLink>
+              </>
+            ) : null}
+          </>
+        }
+      >
+        <KeyStatus configured={s.token.configured} source={s.token.source} />
+      </Row>
+    )
+  }
   const save = () => {
     const t = token.trim()
     if (!t) return
@@ -339,7 +362,7 @@ function TokenRow({ s, provider, update }: { s: TeslaFleetSettings; provider: Fl
               Save
             </Button>
           </div>
-          <div className="text-xs text-subtle">Write-only: stored in the state directory, never shown again (only the last 4 characters).</div>
+          <div className="text-xs text-subtle">Write-only: stored encrypted in the state directory, never shown again.</div>
           {s.token.configured ? (
             <button type="button" className="self-start text-xs text-link hover:underline" onClick={() => setEditing(false)}>
               Cancel

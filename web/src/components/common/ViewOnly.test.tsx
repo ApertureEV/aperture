@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -6,7 +6,7 @@ import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } fr
 import type { SecuritySettings, Settings } from '@/api/types'
 import { qk } from '@/api/queries'
 import { settings as mockSettings } from '@/mocks/data'
-import { mockSecurity, mockUpdateSecurity, mockViewOnlyBlock, resetMockSecurity } from '@/mocks/control'
+import { mockSecurity, mockUpdateSecurity, mockViewOnlyBlock, resetMockSecurity, setMockUiSecrets } from '@/mocks/control'
 import { CONFIRM_VIEW_ONLY_OFF, toggleViewOnly, viewOnlyView } from '@/lib/viewOnly'
 import { ViewOnlyGroup } from '@/components/settings/PrivacySection'
 import { EditOnly, ViewOnlyFieldset, ViewOnlyPill } from './ViewOnly'
@@ -32,6 +32,9 @@ function sw(html: string, label: string) {
   return { checked: /aria-checked="true"/.test(m), disabled: /disabled=""/.test(m) }
 }
 
+// These tests change the switches: the APERTURE_ALLOW_UI_SECRETS opt-in (#54; the env-only default is in EnvOnly.test.tsx).
+beforeAll(() => setMockUiSecrets(true))
+afterAll(() => setMockUiSecrets(null))
 afterEach(() => resetMockSecurity())
 
 describe('View-only mode: UI wrappers', () => {

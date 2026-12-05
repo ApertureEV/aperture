@@ -6,8 +6,9 @@ import { Bell, Car, DashboardSpeed, Database, EvPlug, Flash, GasTank, Globe, Inf
 import type { IconName, SectionId } from '@/lib/settingsNav'
 import { sectionPath } from '@/lib/settingsNav'
 import { maskedKey } from '@/lib/dcfc'
-import { isExternal, sourceBadge } from '@/lib/secrets'
+import { isExternal, sourceBadge, sourceLabel } from '@/lib/secrets'
 import type { SecretSource } from '@/api/types'
+import { useSettings } from '@/api/queries'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -207,10 +208,36 @@ export function MaskedKey({ last4 }: { last4: string | null }) {
 }
 
 /**
- * Write-only key: ••••last4 with Replace / Remove once saved, an input while editing. `readOnly`
- * (set via env or _FILE, or no writable state dir) hides Replace/Remove and shows the reason.
+ * #54: API keys and Privacy & Security can be changed in Settings only with
+ * APERTURE_ALLOW_UI_SECRETS=true (`Settings.ui_secrets`). False (the default, and while loading):
+ * status only, never an input.
  */
-export function KeyField({
+export function useUiSecrets(): boolean {
+  return useSettings().data?.ui_secrets ?? false
+}
+
+/** Status-only key: "Configured via environment" / "Configured by file (_FILE)" / "Not configured"… Never a value. */
+export function KeyStatus({ configured, source, uiSecrets = false }: { configured: boolean; source?: SecretSource; uiSecrets?: boolean }) {
+  return (
+    <Badge tone={configured ? 'ok' : 'neutral'} data-key-status>
+      {configured ? <Key /> : null}
+      {sourceLabel({ configured, source: source ?? null }, uiSecrets)}
+    </Badge>
+  )
+}
+
+/**
+ * A key in Settings. Without the APERTURE_ALLOW_UI_SECRETS opt-in: status only ({@link KeyStatus}).
+ * With it: write-only, a •••• chip with Replace / Remove once saved, an input while editing.
+ * `readOnly` (set via env or _FILE, or no writable state dir) hides Replace/Remove and shows the reason.
+ */
+export function KeyField(props: Parameters<typeof EditableKeyField>[0]) {
+  const uiSecrets = useUiSecrets()
+  if (!uiSecrets) return <KeyStatus configured={props.configured} source={props.source} />
+  return <EditableKeyField {...props} />
+}
+
+function EditableKeyField({
   configured,
   last4,
   source,

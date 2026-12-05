@@ -219,6 +219,8 @@ async fn state(pool: &PgPool, dir: &Path, base: &str, env: &[(&str, &str)]) -> A
     let mut m: HashMap<String, String> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     m.insert("APERTURE_AUTH".into(), "none".into());
     m.insert("APERTURE_TILES_DIR".into(), "/nonexistent-aperture-tiles".into());
+    // These tests save keys / switches from Settings: the #54 opt-in (a test may override it).
+    m.entry("APERTURE_ALLOW_UI_SECRETS".into()).or_insert("true".into());
     m.insert("APERTURE_STATE_DIR".into(), dir.display().to_string());
     let _key = common::with_master_key(&mut m, dir);
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
@@ -314,7 +316,7 @@ async fn settings_tokens_and_no_leaks() {
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["token"]["configured"], true);
     assert_eq!(v["token"]["source"], "settings");
-    assert_eq!(v["token"]["last4"], "bbbb");
+    assert!(v["token"]["last4"].is_null(), "last4 is never returned (#54)");
     assert!(!raw.contains(TLM_TOKEN));
     let file = dir.path().join("secrets.age");
     assert_eq!(common::read_secrets(dir.path()), format!("APERTURE_TESLEMETRY_TOKEN={TLM_TOKEN}\n"));
@@ -484,7 +486,7 @@ async fn tesla_direct_refresh_rotation() {
     let a = build_router(st.clone());
     let (s, v, _) = call(&a, Method::PUT, "/api/v1/integrations/tesla", Some(json!({"provider": "tesla_na", "token": REFRESH_0, "backfill_from": "2026-10-01"}))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(v["token"]["last4"], "0000");
+    assert!(v["token"]["last4"].is_null(), "last4 is never returned (#54)");
     // No client id yet.
     let (s, v, _) = call(&a, Method::POST, "/api/v1/integrations/tesla/test", None).await;
     assert_eq!(v["error"]["code"], "tesla_not_configured", "{s} {v}");

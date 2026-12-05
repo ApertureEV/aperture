@@ -165,6 +165,12 @@ pub struct Config {
     /// `APERTURE_VIEW_ONLY=on`: View-only mode, locked for the life of the process. No mutating
     /// route is registered at all (see `api::build_router`).
     pub view_only: bool,
+    /// `APERTURE_ALLOW_UI_SECRETS=true`: API keys and the Privacy & Security switches can be changed in
+    /// Settings. Default false: they come only from the environment (docs/API.md, #54).
+    pub allow_ui_secrets: bool,
+    /// `APERTURE_INTERNET_ACCESS=off`: internet access for external purposes is forced off for the life
+    /// of the process (the internet half of Ultra Secure Mode). Default true.
+    pub internet_access: bool,
     /// Per-client request rate limits (`APERTURE_RATE_LIMIT*`).
     pub rate_limit: RateLimitConfig,
     /// Where TeslaMate data comes from (`APERTURE_SOURCE`, docs/API.md "Data source").
@@ -429,6 +435,8 @@ impl fmt::Debug for Config {
             .field("master_key_path", &self.master_key_path)
             .field("master_key", &self.master_key.as_ref().map(|_| "<present>"))
             .field("view_only", &self.view_only)
+            .field("allow_ui_secrets", &self.allow_ui_secrets)
+            .field("internet_access", &self.internet_access)
             .field("rate_limit", &self.rate_limit)
             .field("source", &self.source)
             .finish()
@@ -651,6 +659,14 @@ impl Config {
             Some(v) => parse_bool("APERTURE_VIEW_ONLY", &v)?,
             None => false,
         };
+        let allow_ui_secrets = match get("APERTURE_ALLOW_UI_SECRETS") {
+            Some(v) => parse_bool("APERTURE_ALLOW_UI_SECRETS", &v)?,
+            None => false,
+        };
+        let internet_access = match get("APERTURE_INTERNET_ACCESS") {
+            Some(v) => parse_bool("APERTURE_INTERNET_ACCESS", &v)?,
+            None => true,
+        };
         let rate_limit = rate_limit_config(&get)?;
 
         let proxy = match auth {
@@ -789,6 +805,8 @@ impl Config {
             master_key_path,
             master_key,
             view_only,
+            allow_ui_secrets,
+            internet_access,
             rate_limit,
             source,
         })
@@ -919,6 +937,18 @@ mod tests {
         let m: HashMap<String, String> =
             pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         Config::from_lookup(|k| m.get(k).cloned())
+    }
+
+    #[test]
+    fn ui_secrets_and_internet_env() {
+        let c = cfg(&[]).unwrap();
+        assert!(!c.allow_ui_secrets, "keys come from the environment by default (#54)");
+        assert!(c.internet_access);
+        let c = cfg(&[("APERTURE_ALLOW_UI_SECRETS", "true"), ("APERTURE_INTERNET_ACCESS", "off")]).unwrap();
+        assert!(c.allow_ui_secrets);
+        assert!(!c.internet_access);
+        assert!(cfg(&[("APERTURE_ALLOW_UI_SECRETS", "maybe")]).is_err());
+        assert!(cfg(&[("APERTURE_INTERNET_ACCESS", "sometimes")]).is_err());
     }
 
     #[test]

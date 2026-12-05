@@ -92,7 +92,7 @@ export function mirrorStatus(now = Date.now()): MirrorStatus {
     source: 'teslamateapi',
     host: saved.host,
     auth: saved.auth,
-    token_last4: saved.last4,
+    token_last4: null, // never part of a secret (#54)
     reachable: net,
     blocked_reason: net ? null : 'Ultra Secure Mode is on: internet access is off',
     syncing,

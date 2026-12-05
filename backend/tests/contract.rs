@@ -23,6 +23,8 @@ fn config(env: &[(&str, &str)]) -> Config {
     let mut m: HashMap<String, String> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     m.entry("APERTURE_AUTH".into()).or_insert("none".into());
     m.insert("APERTURE_TILES_DIR".into(), "/nonexistent-aperture-tiles".into());
+    // These tests save keys / switches from Settings: the #54 opt-in (a test may override it).
+    m.entry("APERTURE_ALLOW_UI_SECRETS".into()).or_insert("true".into());
     Config::from_lookup(|k| m.get(k).cloned()).unwrap()
 }
 

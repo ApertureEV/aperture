@@ -17,10 +17,11 @@ const settings: Settings = {
   car_commands: [],
   view_only: false,
   teslamate_schema: { status: 'ok', checked_at: null, teslamate_schema_version: null, problems: [], affected: [] },
+  ui_secrets: true, // these tests cover the APERTURE_ALLOW_UI_SECRETS editing UI (#54)
 }
 const fleet = (over: Partial<TeslaFleetSettings> = {}): TeslaFleetSettings => ({
   provider: 'teslemetry', client_id: null, import_charging: true, overwrite_manual: false, fsd_enabled: true, daily_call_cap: 200, backfill_from: null,
-  providers: FLEET_PROVIDERS, token: { configured: true, source: 'settings', last4: 'demo' }, writable: true, state_dir: '/data/state',
+  providers: FLEET_PROVIDERS, token: { configured: true, source: 'settings', last4: null }, writable: true, state_dir: '/data/state',
   internet_access: true, ultra_secure_locked: false, ...over,
 })
 
@@ -41,7 +42,7 @@ describe('Settings → Tesla connection', () => {
     expect(html).toContain('api.teslemetry.com')
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>.*?Teslemetry/)
     expect(html).toContain('500 credits for €1')
-    expect(html).toContain('••••demo')
+    expect(html).toContain('••••')
     expect(html).not.toContain('aria-label="API token"')
     expect(html).toContain('aria-label="FSD miles"')
     expect(html).toContain('Replace manual costs')
@@ -62,8 +63,8 @@ describe('Settings → Tesla connection', () => {
   })
 
   it('env token is read-only; Off hides the details', () => {
-    const env = render(fleet({ token: { configured: true, source: 'env', last4: 'abcd' } }))
-    expect(env).toContain('Set via environment')
+    const env = render(fleet({ token: { configured: true, source: 'env', last4: null } }))
+    expect(env).toContain('Configured via environment')
     expect(env).not.toContain('>Replace<')
     const off = render(fleet({ provider: 'none', token: { configured: false, source: null, last4: null } }))
     expect(off).not.toContain('Daily API call cap')

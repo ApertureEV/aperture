@@ -15,6 +15,7 @@ import { withNominal } from '@/lib/vehicle'
 import { car, charges, drivePath, drives, haversineKm, mulberry32, settings as appSettings } from './data'
 import { applyFuelSwitches, fuelMock, fuelStatus, mockPriceFor } from './fuel'
 import { MOCK_SPEC } from './vehicle'
+import { mockEnvOnly } from './control'
 
 const API_PATH = API_BASE
 const latency = () => delay(120 + Math.random() * 200)
@@ -438,10 +439,12 @@ export const makeInsightHandlers = (API = API_PATH) => [
     if (bad) return bad
     const b = (await body<FuelInput>(request)) ?? {}
     if (b.eia_api_key != null && b.clear_eia_key) return err(400, 'bad_request', 'send either eia_api_key or clear_eia_key, not both')
+    const envOnly = b.eia_api_key != null || b.clear_eia_key ? mockEnvOnly('APERTURE_EIA_API_KEY') : null
+    if (envOnly) return err(...envOnly)
     if (b.eia_api_key != null) {
       const k = b.eia_api_key.trim()
       if (!/^[A-Za-z0-9_-]{8,128}$/.test(k)) return err(400, 'bad_request', 'the API key has an unexpected length or characters')
-      fuelMock.key = { ...fuelMock.key, configured: true, source: 'settings', last4: k.slice(-4) }
+      fuelMock.key = { ...fuelMock.key, configured: true, source: 'settings', last4: null }
       fuelMock.eiaLastSync = new Date().toISOString()
     }
     if (b.clear_eia_key) fuelMock.key = { ...fuelMock.key, configured: false, source: null, last4: null }
@@ -511,6 +514,10 @@ export const makeInsightHandlers = (API = API_PATH) => [
     const b = (await body<NotificationSettingsInput>(request)) ?? {}
     if (b.url !== undefined && b.clear_url) return err(400, 'bad_request', 'send either url or clear_url, not both')
     if (b.token !== undefined && b.clear_token) return err(400, 'bad_request', 'send either token or clear_token, not both')
+    const envOnly =
+      (b.url !== undefined || b.clear_url ? mockEnvOnly('APERTURE_NOTIFY_URL') : null) ??
+      (b.token !== undefined || b.clear_token ? mockEnvOnly('APERTURE_NOTIFY_TOKEN') : null)
+    if (envOnly) return err(...envOnly)
     if (b.provider !== undefined && b.provider !== 'ntfy' && b.provider !== 'webhook') return err(400, 'bad_request', 'provider must be ntfy or webhook')
     if (b.unplugged_below_pct != null && !(b.unplugged_below_pct >= 5 && b.unplugged_below_pct <= 95)) {
       return err(400, 'bad_request', 'unplugged_below_pct must be 5..95')
@@ -529,7 +536,7 @@ export const makeInsightHandlers = (API = API_PATH) => [
     if (b.token !== undefined) {
       const t = String(b.token).trim()
       if (!/^[A-Za-z0-9._~+/=-]{4,512}$/.test(t)) return err(400, 'bad_request', 'the token contains characters that are not allowed')
-      notifyState.token = { configured: true, source: 'settings', last4: t.slice(-4) }
+      notifyState.token = { configured: true, source: 'settings', last4: null }
     }
     if (b.clear_token) notifyState.token = { configured: false, source: null, last4: null }
     if (b.enabled != null) notifyState.enabled = b.enabled

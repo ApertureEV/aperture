@@ -9,7 +9,7 @@ import {
   CLOUDFLARE_NOTE, CONFIRM_OFF, INTERNET_SERVICES, LOCKED_NOTE, ULTRA_DESCRIPTION, confirmOffText, toggleUltra, ultraView,
 } from '@/lib/ultraSecure'
 import { encryptionView } from '@/lib/secrets'
-import type { EncryptionStatus } from '@/api/types'
+import type { EncryptionStatus, SecuritySettings } from '@/api/types'
 import { CONFIRM_VIEW_ONLY_OFF, VIEW_ONLY_CONFIRM_TEXT, VIEW_ONLY_DESCRIPTION, VIEW_ONLY_LOCKED_NOTE, toggleViewOnly, viewOnlyView } from '@/lib/viewOnly'
 import { ViewOnlyFieldset } from '@/components/common/ViewOnly'
 import { CarControlCard } from './CarControlSection'
@@ -121,9 +121,89 @@ export function UltraSecureGroup() {
   )
 }
 
+/** On / Off for a switch that comes from the environment (#54): a badge, never a control. */
+function EnvState({ on, label }: { on: boolean; label: string }) {
+  return (
+    <Badge tone={on ? 'ok' : 'neutral'} aria-label={`${label}: ${on ? 'On' : 'Off'}`} data-env-state={on ? 'on' : 'off'}>
+      {on ? 'On' : 'Off'}
+    </Badge>
+  )
+}
+
+/** Shown on a switch that is stricter than the environment because an earlier version saved it. */
+const SAVED_EARLIER = 'Turned on in Settings by an earlier version. Changing it here needs APERTURE_ALLOW_UI_SECRETS=true once.'
+
+/**
+ * #54 default (no APERTURE_ALLOW_UI_SECRETS): View-only, Ultra Secure, Internet Access and Vehicle
+ * Controls come from the server environment. Status only, with the variable that sets each one.
+ */
+export function EnvSecurityGroup({ s }: { s: SecuritySettings }) {
+  const ultraEarlier = s.ultra_secure && !s.locked
+  const internetEarlier = !s.ultra_secure && !s.internet_access && !s.internet_locked
+  const controlsEarlier = !s.ultra_secure && !s.vehicle_controls && s.car_control === 'enabled'
+  const viewOnlyEarlier = s.view_only && !s.view_only_locked
+  return (
+    <SettingsGroup
+      data-env-security
+      footer="Set with environment variables on the server; read-only here. Restart Aperture after changing them."
+    >
+      <SettingsRow
+        sid="privacy.viewonly"
+        label="View-only mode"
+        hint={<>{VIEW_ONLY_DESCRIPTION} {viewOnlyEarlier ? SAVED_EARLIER : 'APERTURE_VIEW_ONLY=on turns it on.'}</>}
+      >
+        <EnvState on={s.view_only} label="View-only mode" />
+      </SettingsRow>
+      <SettingsRow
+        sid="privacy.ultra"
+        icon={<IconTile icon="shield" tone="fg" className="size-[40px] rounded-[10px] [&_svg]:size-[22px]" />}
+        label={<span className="text-[17px] font-semibold">Ultra Secure Mode</span>}
+        hint={<>{ULTRA_DESCRIPTION} {ultraEarlier ? SAVED_EARLIER : 'APERTURE_ULTRA_SECURE=on turns it on.'}</>}
+        className="py-4"
+      >
+        <EnvState on={s.ultra_secure} label="Ultra Secure Mode" />
+      </SettingsRow>
+      <SettingsRow
+        sid="privacy.internet"
+        label="Internet Access"
+        hint={
+          <>
+            {s.effective.internet ? 'Used for:' : 'Blocked now:'}{' '}
+            <span data-blocked-services>{INTERNET_SERVICES.map((x) => x.label).join(', ')}</span>. {CLOUDFLARE_NOTE}{' '}
+            {internetEarlier ? SAVED_EARLIER.replace('Turned on', 'Turned off') : 'APERTURE_INTERNET_ACCESS=off turns it off.'}
+          </>
+        }
+      >
+        <EnvState on={s.effective.internet} label="Internet Access" />
+      </SettingsRow>
+      <SettingsRow
+        sid="privacy.controls"
+        label="Vehicle Controls"
+        hint={
+          s.car_control !== 'enabled'
+            ? `Off: ${s.car_control_reason === 'not compiled in' ? 'this build has no car-control feature' : 'APERTURE_CAR_CONTROL is off'}. Aperture is read-only.`
+            : controlsEarlier
+              ? SAVED_EARLIER.replace('Turned on', 'Turned off')
+              : 'APERTURE_CAR_CONTROL=on. Every command still needs your confirmation.'
+        }
+      >
+        <EnvState on={s.effective.vehicle_controls} label="Vehicle Controls" />
+      </SettingsRow>
+    </SettingsGroup>
+  )
+}
+
 /** Settings → Privacy & Security. */
 export function PrivacySection({ advanced = false }: { advanced?: boolean }) {
+  const sec = useSecurity().data
   if (advanced) return <PrivacyAdvanced />
+  if (sec && !sec.ui_secrets)
+    return (
+      <div className="space-y-7">
+        <EnvSecurityGroup s={sec} />
+        <EncryptionGroup />
+      </div>
+    )
   return (
     <>
       <ViewOnlyGroup />

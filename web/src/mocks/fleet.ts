@@ -7,7 +7,8 @@ import type {
   TeslaBillBrief, TeslaChargingSession, TeslaFleetSettings, TeslaFleetSettingsInput, TeslaFleetStatus, TeslaSessionStatus, TeslaSyncResult,
 } from '@/api/types'
 import { car, charges, drivePath, drives, DS, haversineKm, mulberry32, NOW } from './data'
-import { mockInternet, mockUltraLocked } from './control'
+import { mockEnvOnly, mockInternet, mockUltraLocked } from './control'
+import { tokenEnvVar } from '@/lib/fleet'
 
 const API_PATH = API_BASE
 const latency = () => delay(120 + Math.random() * 200)
@@ -60,7 +61,7 @@ export const FLEET_PROVIDERS: FleetProviderInfo[] = [
 
 // ---------------------------------------------------------------- state
 const tokenKey = (id: FleetProviderId) => (id === 'tesla_na' || id === 'tesla_eu' || id === 'tesla_cn' ? 'tesla' : id)
-const tokens = new Map<string, FleetSecretView>([['teslemetry', { configured: true, source: 'settings', last4: 'demo' }]])
+const tokens = new Map<string, FleetSecretView>([['teslemetry', { configured: true, source: 'env', last4: null }]])
 const NO_TOKEN: FleetSecretView = { configured: false, source: null, last4: null }
 
 export const fleetSettings: Omit<TeslaFleetSettings, 'providers' | 'token' | 'writable' | 'state_dir' | 'internet_access' | 'ultra_secure_locked'> = {
@@ -414,12 +415,14 @@ export const makeFleetHandlers = (API = API_PATH) => [
     const provider = b.provider ?? fleetSettings.provider
     if (b.token !== undefined || b.clear_token) {
       if (provider === 'none') return err(400, 'bad_request', 'select a provider before saving a token')
+      const envOnly = mockEnvOnly(tokenEnvVar(provider) ?? 'the provider token variable')
+      if (envOnly) return err(...envOnly)
       if (tokenOf(provider).source === 'env') return err(409, 'key_set_via_env', 'The token is set via an environment variable')
       if (b.clear_token) tokens.delete(tokenKey(provider))
       else {
         const t = String(b.token).trim()
         if (t.length < 8 || /\s/.test(t)) return err(400, 'bad_request', 'that token does not look right')
-        tokens.set(tokenKey(provider), { configured: true, source: 'settings', last4: t.slice(-4) })
+        tokens.set(tokenKey(provider), { configured: true, source: 'settings', last4: null })
       }
     }
     fleetSettings.provider = provider

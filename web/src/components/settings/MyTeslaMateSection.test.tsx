@@ -41,14 +41,14 @@ async function render(el: () => ReactElement, data: { mirror: MirrorStatus; flee
 const page = () => createElement(MyTeslaMateSection)
 
 describe('Settings → MyTeslaMate', () => {
-  it('shows both tiers: the TeslaMate API (status, host, sign-in, ••••last4, import, Sync now) and API Access', async () => {
+  it('shows both tiers: the TeslaMate API (status, host, sign-in, password status, import, Sync now) and API Access', async () => {
     const html = await render(page, { mirror: mirror(), fleet: fleet('none') })
     expect(html).toContain('data-myteslamate')
     expect(html).toContain(TMAPI_GROUP_TITLE)
     expect(html).toContain(ACCESS_GROUP_TITLE)
     expect(html).toContain('demo.api.myteslamate.com')
     expect(html).toContain('Basic Auth · demo')
-    expect(html).toContain('••••x7Qe')
+    expect(html).toContain('data-key-status'); expect(html).not.toContain('x7Qe') // never part of a secret (#54)
     expect(html).toContain('Reachable')
     expect(html).toContain('1,234 of 3,000')
     expect(html).toContain('data-mirror-sync')
@@ -71,10 +71,10 @@ describe('Settings → MyTeslaMate', () => {
     }
   })
 
-  it('connected API Access: masked token, calls today, disconnect', async () => {
+  it('connected API Access: token status, calls today, disconnect', async () => {
     const html = await render(page, { mirror: mirror(), fleet: fleet('myteslamate') })
     expect(html).toContain('data-api-access="connected"')
-    expect(html).toContain('••••k9Zt')
+    expect(html).toContain('Saved in an earlier version'); expect(html).not.toContain('k9Zt') // status only (#54)
     expect(html).toContain('12 of 200')
     expect(html).toContain('data-api-access-disconnect')
     expect(html).not.toContain('data-api-access-form')
@@ -82,7 +82,7 @@ describe('Settings → MyTeslaMate', () => {
 
   it('View-only: status stays, no Change/Disconnect/Connect', async () => {
     const html = await render(page, { mirror: mirror(), fleet: fleet('none'), viewOnly: true })
-    expect(html).toContain('••••x7Qe')
+    expect(html).toContain('data-key-status'); expect(html).not.toContain('x7Qe') // never part of a secret (#54)
     expect(html).not.toContain('data-mirror-change')
     expect(html).not.toContain('data-api-access-form')
   })

@@ -424,7 +424,7 @@ async fn mirror_end_to_end() {
     assert_eq!(v["source"], "teslamateapi");
     assert_eq!(v["host"], "teslamateapi");
     assert_eq!(v["auth"], "bearer");
-    assert_eq!(v["token_last4"], "0000");
+    assert!(v["token_last4"].is_null(), "never part of a secret (#54)");
     assert_eq!(v["reachable"], true);
     assert!(v["blocked_reason"].is_null());
     assert_eq!(v["counts"], json!({"cars": 1, "drives": 2, "drives_with_path": 1, "charges": 1, "charges_with_curve": 1, "updates": 1}));

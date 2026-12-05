@@ -39,7 +39,8 @@ again (Settings shows only the last four characters) and never logged. An enviro
    Check MyTeslaMate's current pricing: API use is billed in credits.
 3. In Aperture, go to **Settings → Tesla connection** and choose **MyTeslaMate**. If MyTeslaMate is also your data
    source, use **Settings → MyTeslaMate → API Access** instead (same connection; Tesla connection links there).
-4. Paste the token and click **Save**. Or set `APERTURE_MYTESLAMATE_TOKEN` in the Aperture container's environment.
+4. Set `APERTURE_MYTESLAMATE_TOKEN` (or `APERTURE_MYTESLAMATE_TOKEN_FILE`) in the Aperture container's environment
+   and restart it. Settings shows only whether the token is configured.
 5. Click **Test connection**. You should see your vehicles, and how many of them match TeslaMate cars.
 6. Optional: set **Import history from**, a date for the first backfill (default: two years back), and a **Daily API
    call cap** (default 200).
@@ -51,8 +52,8 @@ not available with MyTeslaMate.
 
 1. Create an account at [teslemetry.com](https://teslemetry.com), connect your Tesla account and subscribe to a plan.
 2. In the Teslemetry console, create an access token.
-3. In Aperture, go to **Settings → Tesla connection**, choose **Teslemetry** and paste the token. Or set
-   `APERTURE_TESLEMETRY_TOKEN` in the container's environment.
+3. Set `APERTURE_TESLEMETRY_TOKEN` (or `APERTURE_TESLEMETRY_TOKEN_FILE`) in the container's environment, restart
+   it, then go to **Settings → Tesla connection** and choose **Teslemetry**.
 4. Click **Test connection**.
 5. Leave **FSD miles** on to record FSD distance. Aperture then:
    - adds `SelfDrivingMilesSinceReset` and `MilesSinceReset` to its own Teslemetry streaming fields (merged with any
@@ -83,15 +84,16 @@ own public fleet-telemetry server, which Aperture does not support.
 2. Sign in once with your app (Tesla's third-party OAuth flow) and keep the **refresh token**.
 3. In Aperture, choose **Tesla Fleet API (direct)** and your region (North America / Asia-Pacific, Europe / Middle East /
    Africa, or China).
-4. Enter your app's **client id** (not secret) and paste the **refresh token**. Or set `APERTURE_TESLA_REFRESH_TOKEN`
-   in the environment and enter only the client id in Settings.
+4. Enter your app's **client id** (not secret) in Settings and set the **refresh token** as
+   `APERTURE_TESLA_REFRESH_TOKEN` (or `APERTURE_TESLA_REFRESH_TOKEN_FILE`) on the server. Settings shows only whether
+   it is configured. (With `APERTURE_ALLOW_UI_SECRETS=true` you can paste it in Settings instead.)
 5. Click **Test connection**.
 
 Tesla refresh tokens are **single use**. Every refresh returns a new one, and Aperture saves it to `secrets.age`
 straight away, before using it. Keep the state directory writable. If you set the refresh token through the
 environment, Aperture still stores the rotated token in `secrets.age`, and uses it only while your environment value
 stays the same. Changing the environment variable always starts over from the new value. If Tesla rejects the token
-(for example after a password change), sign in again and enter the new refresh token.
+(for example after a password change), sign in again and set the new refresh token in the environment.
 
 ## What happens to your costs
 
