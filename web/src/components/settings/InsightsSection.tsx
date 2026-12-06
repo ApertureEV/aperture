@@ -16,9 +16,9 @@ import {
 } from '@/lib/fuel'
 import { currencySymbol, money, relative, shortDate } from '@/lib/format'
 import type { LengthUnit } from '@/lib/units'
-import { BlockedNotice, BlockedPill, KeyField, LoadingRows, SaveState, SettingsGroup, SettingsRow, shows, type Part } from './ios'
+import { BlockedNotice, BlockedPill, KeyField, LoadingRows, SaveState, SettingsGroup, SettingsRow, shows, useUiSecrets, type Part } from './ios'
 import { useBlockedLabel } from './useBlocked'
-import { externalReason, isExternal, saveErrorMessage, sourceLabel } from '@/lib/secrets'
+import { envOnlyHint, externalReason, isExternal, saveErrorMessage, sourceLabel } from '@/lib/secrets'
 
 function Row({ label, hint, children, sid }: { label: React.ReactNode; hint?: React.ReactNode; children?: React.ReactNode; sid?: string }) {
   return (
@@ -87,9 +87,10 @@ function vehicleChoice(s: InsightSettings): VehicleChoice {
 
 const shortDay = (d: string) => shortDate(`${d}T12:00:00Z`)
 
-/** EIA key input: write-only, only ••••last4 is ever shown (same pattern as the DCFC key). */
+/** EIA key: never shown; status only unless APERTURE_ALLOW_UI_SECRETS (same pattern as the DCFC key). */
 function EiaKey({ f }: { f: FuelStatus }) {
   const update = useUpdateFuel()
+  const uiSecrets = useUiSecrets()
   const env = isExternal(f.eia.key.source)
   const readOnly = env
     ? externalReason(f.eia.key.source, 'APERTURE_EIA_API_KEY')
@@ -102,13 +103,14 @@ function EiaKey({ f }: { f: FuelStatus }) {
       label="EIA API key"
       hint={
         f.eia.key.configured ? (
-          sourceLabel(f.eia.key)
+          uiSecrets ? sourceLabel(f.eia.key) : envOnlyHint('APERTURE_EIA_API_KEY', f.eia.key)
         ) : (
           <>
             Free key from{' '}
             <a href="https://www.eia.gov/opendata/register.php" target="_blank" rel="noopener noreferrer" className="text-link hover:underline">
               eia.gov/opendata
             </a>
+            {uiSecrets ? null : <span className="block">{envOnlyHint('APERTURE_EIA_API_KEY')}</span>}
           </>
         )
       }

@@ -39,7 +39,7 @@ describe('TeslaMateApi mirror mocks', () => {
   it('mirror mode: fake host, masked token, complete import', async () => {
     setMockSource('mirror')
     const s = await api.mirror()
-    expect(s).toMatchObject({ source: 'teslamateapi', host: 'demo.api.myteslamate.com', auth: 'basic', token_last4: 'x7Qe', reachable: true, backfill_complete: true })
+    expect(s).toMatchObject({ source: 'teslamateapi', host: 'demo.api.myteslamate.com', auth: 'basic', token_last4: null, reachable: true, backfill_complete: true })
     expect(s.counts.drives_with_path).toBe(s.counts.drives)
     expect(JSON.stringify(s)).not.toMatch(/password|secret/i)
   })

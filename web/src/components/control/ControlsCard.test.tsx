@@ -26,6 +26,7 @@ const baseSettings: Settings = {
   car_commands: [],
   view_only: false,
   teslamate_schema: { status: 'ok', checked_at: null, teslamate_schema_version: null, problems: [], affected: [] },
+  ui_secrets: false,
 }
 
 function render(node: ReactNode, settings?: Settings) {

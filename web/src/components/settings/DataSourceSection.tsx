@@ -12,7 +12,7 @@ import { dateTime, relative } from '@/lib/format'
 import { AUTH_LABEL, MIRROR_DOCS_URL, SOURCE_LABEL, ofLine, percent, providerOf, reachLine, saveError } from '@/lib/mirror'
 import { sectionPath } from '@/lib/settingsNav'
 import { cn } from '@/lib/utils'
-import { BlockedNotice, MaskedKey, NavRow, SettingsGroup, SettingsRow } from './ios'
+import { BlockedNotice, KeyStatus, NavRow, SettingsGroup, SettingsRow } from './ios'
 
 const TONE = { ok: 'text-ok', danger: 'text-danger', muted: 'text-muted' } as const
 
@@ -102,7 +102,7 @@ function MirrorBody({ s }: { s: MirrorStatus }) {
   )
 }
 
-/** Host, sign-in, ••••last4 and reachability of the mirrored TeslaMateApi. */
+/** Host, sign-in, whether the password/token is configured (never any of it) and reachability of the mirrored TeslaMateApi. */
 export function ConnectionGroup({ s, title, sid, footer }: { s: MirrorStatus; title: string; sid: string; footer?: React.ReactNode }) {
   const reach = reachLine(s)
   return (
@@ -123,7 +123,7 @@ export function ConnectionGroup({ s, title, sid, footer }: { s: MirrorStatus; ti
         </span>
       </SettingsRow>
       <SettingsRow label={s.auth === 'bearer' ? 'Token' : 'Password'}>
-        <MaskedKey last4={s.token_last4} />
+        <KeyStatus configured={!!s.auth} source={s.config_source} uiSecrets />
       </SettingsRow>
     </SettingsGroup>
   )

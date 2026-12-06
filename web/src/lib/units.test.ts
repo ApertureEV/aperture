@@ -39,6 +39,7 @@ describe('units', () => {
       car_commands: [],
       view_only: false,
       teslamate_schema: { status: 'ok', checked_at: null, teslamate_schema_version: null, problems: [], affected: [] },
+      ui_secrets: false,
     })
     expect(u).toEqual({ length: 'mi', temp: 'F', preferredRange: 'ideal', currency: 'EUR' })
   })
