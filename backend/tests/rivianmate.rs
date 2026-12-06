@@ -147,7 +147,7 @@ async fn rivianmate_mirror_end_to_end() {
     assert!((odo - 12018.4).abs() < 1e-6);
     assert!((energy - 7.71).abs() < 1e-3, "6% of 128.5 kWh: {energy}");
     assert!((vmax - 96.0).abs() < 1e-6);
-    assert_eq!(addr, "Home, 100 Demo St, Austin, TX");
+    assert_eq!(addr, "Home, 100 Demo St, San Francisco, CA");
     let kinds: Vec<(i64, String, Option<String>)> =
         sqlx::query_as("SELECT source_id, kind, network FROM aperture.veh_charges ORDER BY source_id").fetch_all(&pool).await.unwrap();
     assert_eq!(kinds, vec![(1, "dc".into(), Some("Rivian".into())), (2, "ac".into(), None)]);

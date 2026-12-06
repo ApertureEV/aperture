@@ -314,23 +314,23 @@ mod tests {
             start_battery: Some(80.0),
             end_battery: Some(70.0),
             battery_capacity_kwh: Some(130.0),
-            start_lat: Some(30.27),
-            start_lon: Some(-97.74),
+            start_lat: Some(37.77),
+            start_lon: Some(-122.42),
             end_lat: None,
-            end_lon: Some(-97.7),
+            end_lon: Some(-122.4),
             start_place: Some("Home".into()),
-            start_address: Some("1 Demo St, Austin, TX".into()),
-            end_address: Some("Demo Market, Austin, TX".into()),
+            start_address: Some("1 Demo St, San Francisco, CA".into()),
+            end_address: Some("Demo Market, San Francisco, CA".into()),
             end_place: Some("Demo Market".into()),
             ..Default::default()
         });
         assert_eq!(d.start_odometer_km, Some(12_345.0));
         assert_eq!(d.end_odometer_km, Some(12_385.5));
         assert!((d.energy_kwh.unwrap() - 13.0).abs() < 1e-9);
-        assert_eq!(d.start, Some((30.27, -97.74)));
+        assert_eq!(d.start, Some((37.77, -122.42)));
         assert_eq!(d.end, None, "half a coordinate is no coordinate");
-        assert_eq!(d.start_address.as_deref(), Some("Home, 1 Demo St, Austin, TX"));
-        assert_eq!(d.end_address.as_deref(), Some("Demo Market, Austin, TX"), "no repeated place name");
+        assert_eq!(d.start_address.as_deref(), Some("Home, 1 Demo St, San Francisco, CA"));
+        assert_eq!(d.end_address.as_deref(), Some("Demo Market, San Francisco, CA"), "no repeated place name");
     }
 
     #[test]
