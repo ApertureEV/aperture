@@ -15,6 +15,7 @@ pub mod command_doc;
 #[cfg(feature = "car-control")]
 mod commands;
 mod dcfc;
+mod drivers;
 mod drives;
 mod fleet;
 mod garage;
@@ -392,6 +393,11 @@ fn protected_routes(read_only: bool, st: Option<&AppState>) -> OpenApiRouter<App
         .add(routes!(charges::network_curve))
         .add(routes!(charges::detail))
         .add(routes!(charges::patch))
+        // drivers (profiles; clock-in/out groundwork)
+        .add(routes!(drivers::list))
+        .add(routes!(drivers::create))
+        .add(routes!(drivers::update))
+        .add(routes!(drivers::delete))
         // DCFC Tracker
         .add(routes!(dcfc::get_suggestion))
         .add(routes!(dcfc::accept))

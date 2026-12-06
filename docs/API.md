@@ -1104,6 +1104,28 @@ interface CommandLogEntry {
   result: "ok" | "failed" | "error" | "pending"; detail: string | null /* reason or error code */; duration_ms: number | null;
 }
 
+// ---- Drivers (groundwork for clock-in/out)
+// Drivers are PROFILES (data the owner manages), not login accounts: no auth changes. Writes use the normal
+// owner-authenticated API (X-Aperture header, View-only guard, rate limits). Stored in `aperture.drivers` /
+// `aperture.driver_assignments`, never in TeslaMate. Invariants (enforced in one transaction): a car has at most one
+// driver at any instant, a driver is on at most one car at any instant, end > start.
+interface Driver { id: number; name: string; note: string | null;
+  login: string | null /* reserved: the SSO/proxy user name this driver will sign in as (future multi-user); not used for auth today */;
+  active: boolean; created_at: ISO; updated_at: ISO;
+  current: DriverAssignment | null /* open assignment (clocked in), if any */ }
+interface DriverInput { name: string /* 1..60 */; note?: string | null /* <=500 */; login?: string | null /* <=200 */; active?: boolean /* default true */ }
+interface DriverAssignment { id: number; driver_id: number; car_id: number; source: ProviderId /* "teslamate" */;
+  start: ISO; end: ISO | null /* null = still clocked in */; note: string | null; created_by: string /* the authenticated user who recorded it */; created_at: ISO }
+// Clock-in/out and assignment endpoints: next PR in the #55 stack.
+interface ClockInInput { car_id: number; at?: ISO /* default now; not in the future (+2 min slack) */; note?: string | null /* <=500 */ }
+interface ClockOutInput { at?: ISO /* default now; > start */ }
+interface AssignmentInput { driver_id: number; car_id: number; start: ISO; end: ISO /* > start */; note?: string | null /* <=500 */ } // manual backfill
+interface CarDriver { car_id: number; at: ISO; driver: Driver | null; assignment: DriverAssignment | null }
+// Multi-user levels (future; only level 0 exists today). 0: owner-only, drivers are plain data the owner edits.
+// 1: `Driver.login` maps an SSO identity to a driver, plus scoped kiosk tokens that may only clock in/out.
+// 2: owner/driver roles; a driver's read scope is limited to the vehicles and time windows they were assigned.
+// Never multi-tenant: one owner, one instance.
+
 ## Endpoints
 
 | Method | Path | Returns | Notes |
@@ -1219,6 +1241,10 @@ interface CommandLogEntry {
 | GET | `/api/v1/drives/:id/fsd` | `DriveFsd` | |
 | GET | `/api/v1/cars/:id/insights/fsd` | `FsdSummary` | `from,to` (drives starting in the window) |
 | GET | `/api/v1/cars/:id/heatmap` | `Heatmap` | `from,to,drive_ids=1,2,3,resolution (6..11),metric` |
+| GET | `/api/v1/drivers` | `Driver[]` | active first, then name |
+| POST | `/api/v1/drivers` | 201 `Driver` | body `DriverInput` |
+| PUT | `/api/v1/drivers/:id` | `Driver` | body `DriverInput`; 404 unknown |
+| DELETE | `/api/v1/drivers/:id` | 204 | 409 `driver_has_assignments` when it has any (deactivate instead) |
 | GET | `/tiles/:name.pmtiles` | bytes | Range requests; name must match `[a-z0-9_-]+` |
 | GET | `/*` | SPA | `index.html` fallback for client routes |
 
