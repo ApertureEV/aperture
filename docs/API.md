@@ -1124,7 +1124,6 @@ interface DriverInput { name: string /* 1..60 */; note?: string | null /* <=500 
 // name, note and login: no control characters, no "<" or ">" (400 invalid_request, like geofence names).
 interface DriverAssignment { id: number; driver_id: number; car_id: number; source: ProviderId /* "teslamate" */;
   start: ISO; end: ISO | null /* null = still clocked in */; note: string | null; created_by: string /* the authenticated user who recorded it */; created_at: ISO }
-// Clock-in/out and assignment endpoints: next PR in the #55 stack.
 interface ClockInInput { car_id: number; at?: ISO /* default now; not in the future (+2 min slack) */; note?: string | null /* <=500 */ }
 interface ClockOutInput { at?: ISO /* default now; > start */ }
 interface AssignmentInput { driver_id: number; car_id: number; start: ISO; end: ISO /* > start */; note?: string | null /* <=500 */ } // manual backfill
@@ -1254,6 +1253,12 @@ interface CarDriver { car_id: number; at: ISO; driver: Driver | null; assignment
 | POST | `/api/v1/drivers` | 201 `Driver` | body `DriverInput` |
 | PUT | `/api/v1/drivers/:id` | `Driver` | body `DriverInput`; 404 unknown |
 | DELETE | `/api/v1/drivers/:id` | 204 | 409 `driver_has_assignments` when it has any (deactivate instead) |
+| POST | `/api/v1/drivers/:id/clock-in` | 201 `DriverAssignment` | body `ClockInInput`; 404 unknown driver/car, 409 `driver_inactive` / `driver_clocked_in` (open assignment exists) / `car_in_use` (the car has an assignment overlapping `[at, ∞)`) |
+| POST | `/api/v1/drivers/:id/clock-out` | `DriverAssignment` | body `ClockOutInput` (optional); 400 when `at` <= start, 409 `not_clocked_in` |
+| GET | `/api/v1/drivers/assignments` | `{ items: DriverAssignment[] }` | `driver_id,car_id,from,to,limit` (default 50, max 500); newest start first; assignments overlapping the window |
+| POST | `/api/v1/drivers/assignments` | 201 `DriverAssignment` | body `AssignmentInput` (manual backfill); 404 unknown driver/car, 409 `assignment_overlap` (same car or same driver, open assignments count as running to infinity) |
+| DELETE | `/api/v1/drivers/assignments/:id` | 204 | 404 unknown |
+| GET | `/api/v1/cars/:id/driver` | `CarDriver` | `at` (ISO, default now); who was driving then |
 | GET | `/tiles/:name.pmtiles` | bytes | Range requests; name must match `[a-z0-9_-]+` |
 | GET | `/*` | SPA | `index.html` fallback for client routes |
 
