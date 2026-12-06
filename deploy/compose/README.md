@@ -102,10 +102,31 @@ TeslaMate user's ACL entry; adding an `acl_file` makes Mosquitto enforce it for 
 | `compose.pangolin.yml` | `PANGOLIN_ENDPOINT`, `NEWT_ID`, `NEWT_SECRET`, `APERTURE_PROXY_SECRET` | [ACCESS.md → Pangolin](../../docs/ACCESS.md#pangolin) |
 | `compose.cloudflare.yml` | `TUNNEL_TOKEN`, `APERTURE_CF_TEAM_DOMAIN`, `APERTURE_CF_AUD` (and your team domain in the allowlist) | [ACCESS.md → Cloudflare](../../docs/ACCESS.md#cloudflare-tunnel--access) |
 
-The Tailscale sidecar has the fixed address `172.31.251.10` and newt `172.31.251.11`. Aperture accepts identity
-headers only from that address (`APERTURE_TRUSTED_PROXIES`), plus the shared secret for Pangolin. Cloudflare mode
-verifies a signed JWT on every request instead. If `172.31.251.0/24` collides with a network on your host, change
-the subnet in `compose.yml` and the fixed addresses in the overlays together.
+The Tailscale sidecar has the fixed address `172.31.251.10` (`APERTURE_TS_IP`) and newt `172.31.251.11`
+(`APERTURE_NEWT_IP`). Aperture accepts identity headers only from that address (`APERTURE_TRUSTED_PROXIES` is derived
+from it), plus the shared secret for Pangolin. Cloudflare mode verifies a signed JWT on every request instead.
+
+If `172.31.251.0/24` collides with a network on your host (`docker network ls`, then `docker network inspect`),
+set `APERTURE_SUBNET`, `APERTURE_TS_IP` and `APERTURE_NEWT_IP` in `.env` (the IPs must lie inside the subnet).
+If `aperture_internal` already exists with the old subnet, `docker compose down` and `docker network rm
+aperture_internal` first.
+
+### TeslaMate uses other networks than `default`
+
+`teslamate.override.yml` lists `networks: [default, aperture_internal]` for `database` and `mosquitto`. Setting
+`networks:` replaces the service's list, so it must name every network that service is already on in your TeslaMate
+file (for example `[backend, mqtt, aperture_internal]`); otherwise TeslaMate loses its route to it. Check with
+`docker inspect -f '{{json .NetworkSettings.Networks}}' <db-container>`.
+
+To avoid recreating the containers, attach them live instead of using the override (not persistent across a
+recreate; repeat for the broker):
+
+```bash
+docker network connect --alias database aperture_internal <db-container>
+docker network connect --alias mosquitto aperture_internal <mqtt-container>
+```
+
+The aliases must match `TESLAMATE_DB_HOST` / `TESLAMATE_MQTT_HOST`.
 
 ## Aperture's database
 

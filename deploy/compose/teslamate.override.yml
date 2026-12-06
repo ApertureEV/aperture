@@ -7,6 +7,11 @@
 # network too, where the teslamate container (which needs Tesla's API) reaches them.
 # Aperture itself never joins TeslaMate's network, so it gets no internet route from it.
 #
+# Your TeslaMate file uses other networks than `default` (e.g. backend, mqtt)? `networks:` replaces
+# the service's list, so list every network it is already on, plus aperture_internal. Or skip this
+# file and attach live, with no restart:
+#   docker network connect --alias database aperture_internal <db-container>
+#
 # Different service names in your TeslaMate file? Rename the keys below and set
 # TESLAMATE_DB_HOST / TESLAMATE_MQTT_HOST in Aperture's .env.
 
