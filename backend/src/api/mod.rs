@@ -205,6 +205,13 @@ impl<S: Send + Sync> FromRequestParts<S> for Key {
 // ------------------------------------------------------------ shared validators
 
 /// `garde` custom rules (all take the field as declared, `Option`s included).
+/// Names people type must not contain `<` or `>` (see [`rules::name`]).
+pub fn has_angle_brackets(s: &str) -> bool {
+    s.contains(['<', '>'])
+}
+
+pub const ANGLE_BRACKETS_MSG: &str = "must not contain < or >";
+
 pub mod rules {
     /// An ISO-8601 timestamp or date (`parse_iso`), at most 40 characters.
     pub fn iso(v: &Option<String>, _: &()) -> garde::Result {
@@ -235,6 +242,13 @@ pub mod rules {
 
     pub fn text(v: &str, _: &()) -> garde::Result {
         printable(v, false)
+    }
+
+    /// A name people type (geofence, MCP client): printable text without `<` or `>` (docs/API.md
+    /// "Implementation notes"). Defence in depth: names are only ever returned as JSON and shown as text.
+    pub fn name(v: &str, _: &()) -> garde::Result {
+        printable(v, false)?;
+        if super::has_angle_brackets(v) { Err(garde::Error::new(super::ANGLE_BRACKETS_MSG)) } else { Ok(()) }
     }
 
     pub fn opt_text(v: &Option<String>, _: &()) -> garde::Result {

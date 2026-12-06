@@ -70,7 +70,7 @@ pub enum GeofenceOrigin {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
 pub struct GeofenceInput {
-    #[garde(length(chars, min = 1, max = 255), custom(crate::api::rules::text))]
+    #[garde(length(chars, min = 1, max = 255), custom(crate::api::rules::name))]
     #[schema(min_length = 1, max_length = 255)]
     pub name: String,
     #[garde(range(min = -90.0, max = 90.0))]
@@ -103,6 +103,9 @@ impl GeofenceInput {
         let name = self.name.trim();
         if name.is_empty() || name.chars().count() > 255 {
             return Err("name must be 1..255 characters".into());
+        }
+        if crate::api::has_angle_brackets(name) {
+            return Err(format!("name {}", crate::api::ANGLE_BRACKETS_MSG));
         }
         if !(-90.0..=90.0).contains(&self.latitude) || !(-180.0..=180.0).contains(&self.longitude) {
             return Err("latitude/longitude out of range".into());
@@ -651,6 +654,11 @@ mod tests {
         assert!(GeofenceInput { radius: 40000.0, ..input() }.validate().is_err());
         assert!(GeofenceInput { billing_type: "flat".into(), ..input() }.validate().is_err());
         assert!(GeofenceInput { cost_per_unit: Some(-1.0), ..input() }.validate().is_err());
+        // Names reject < and > (also Ion's proposals, which go through validate()).
+        for bad in ["<script>alert(1);</script>", "Home >", "a<b"] {
+            assert_eq!(GeofenceInput { name: bad.into(), ..input() }.validate(), Err("name must not contain < or >".into()), "{bad}");
+        }
+        assert!(GeofenceInput { name: "Mom & Dad's".into(), ..input() }.validate().is_ok());
     }
 
     #[test]

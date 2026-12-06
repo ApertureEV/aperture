@@ -383,7 +383,7 @@ pub async fn list_clients(State(st): State<AppState>) -> ApiResult<Json<Vec<stor
 #[schema(as = McpClientInput)]
 pub struct NewClient {
     /// 1..60 characters.
-    #[garde(length(chars, min = 1, max = 60), custom(rules::text))]
+    #[garde(length(chars, min = 1, max = 60), custom(rules::name))]
     #[schema(min_length = 1, max_length = 60)]
     name: String,
 }
@@ -408,6 +408,9 @@ pub async fn create_client(State(st): State<AppState>, ApiJson(b): ApiJson<NewCl
     let name = b.name.trim().to_string();
     if name.is_empty() || name.chars().count() > 60 || name.chars().any(char::is_control) {
         return Err(AppError::bad_request("name must be 1..60 characters"));
+    }
+    if super::has_angle_brackets(&name) {
+        return Err(AppError::bad_request(format!("name {}", super::ANGLE_BRACKETS_MSG)));
     }
     let pool = ready(&st).await?;
     let (id, token) = mcp::new_token();
