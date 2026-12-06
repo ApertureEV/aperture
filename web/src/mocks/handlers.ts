@@ -17,6 +17,7 @@ import { vehicleHandlers, vehicleSettings } from './vehicle'
 import { rangeHandlers } from './range'
 import { fleetHandlers, mockEgress } from './fleet'
 import { MOCK_TMAPI_HOST, mirrorHandlers, mockSource } from './mirror'
+import { mockCopyToTeslaMate, noteCreated, refuseTeslaMateWrite, withOrigin } from './geofenceSync'
 import {
   car, charges, chargeDetail, chargeSamples, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, DS, ensureReplay, geofences, allocGeofenceId,
   haversineKm, liveStateAt, mockPhase, odometerKm, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
@@ -864,7 +865,7 @@ export const handlers = [
 
   http.get(`${API}/geofences`, async () => {
     await latency()
-    return HttpResponse.json(geofences)
+    return HttpResponse.json(geofences.map(withOrigin))
   }),
   http.post(`${API}/geofences/impact`, async ({ request }) => {
     const bad = csrf(request)
@@ -925,17 +926,20 @@ export const handlers = [
     const v = validateGeofence(await json<GeofenceInput>(request))
     if (v instanceof Response) return v
     const now = new Date().toISOString()
-    const g: Geofence = { ...v, cost_per_unit: v.cost_per_unit ?? null, session_fee: v.session_fee ?? null, id: allocGeofenceId(), inserted_at: now, updated_at: now, stats: { charges: 0, drives_start: 0, drives_end: 0 }, tariff: null }
+    const g: Geofence = { ...v, cost_per_unit: v.cost_per_unit ?? null, session_fee: v.session_fee ?? null, id: allocGeofenceId(), inserted_at: now, updated_at: now, stats: { charges: 0, drives_start: 0, drives_end: 0 }, tariff: null, origin: 'teslamate' }
     geofences.push(g)
+    noteCreated(g.id)
     reassign(g, 'create')
     await latency()
-    return HttpResponse.json(g, { status: 201 })
+    return HttpResponse.json(withOrigin(g), { status: 201 })
   }),
   http.put(`${API}/geofences/:id`, async ({ params, request }) => {
     const bad = csrf(request)
     if (bad) return bad
     const g = geofences.find((f) => f.id === Number(params.id))
     if (!g) return err(404, 'not_found', 'Geofence not found')
+    const ro = refuseTeslaMateWrite(g.id)
+    if (ro) return HttpResponse.json(ro, { status: 409 })
     const v = validateGeofence(await json<GeofenceInput>(request))
     if (v instanceof Response) return v
     Object.assign(g, v, { updated_at: new Date().toISOString() })
@@ -947,17 +951,27 @@ export const handlers = [
     }
     reassign(g, 'update')
     await latency()
-    return HttpResponse.json(g)
+    return HttpResponse.json(withOrigin(g))
   }),
   http.delete(`${API}/geofences/:id`, async ({ params, request }) => {
     const bad = csrf(request)
     if (bad) return bad
     const i = geofences.findIndex((f) => f.id === Number(params.id))
     if (i < 0) return err(404, 'not_found', 'Geofence not found')
+    const ro = refuseTeslaMateWrite(geofences[i].id)
+    if (ro) return HttpResponse.json(ro, { status: 409 })
     const [g] = geofences.splice(i, 1)
     reassign(g, 'delete')
     await latency()
     return new HttpResponse(null, { status: 204 })
+  }),
+  http.post(`${API}/geofences/:id/copy-to-teslamate`, async ({ params, request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const [code, body] = mockCopyToTeslaMate(Number(params.id))
+    if (code === 200) heatCache.clear()
+    await latency()
+    return HttpResponse.json(body, { status: code })
   }),
 
   http.get(`${API}/geofences/:id/tariff`, async ({ params }) => {
@@ -975,6 +989,11 @@ export const handlers = [
     if (!b || typeof b.enabled !== 'boolean' || !b.schedule) return err(400, 'bad_request', 'enabled and schedule are required')
     const invalid = validateSchedule(b.schedule)
     if (invalid) return err(400, 'bad_request', invalid)
+    // Like the backend: refused only when the geofence's own price fields would change (they live in TeslaMate).
+    const pricedNow = g.cost_per_unit != null || g.session_fee != null
+    const restores = !b.enabled && !!g.tariff?.enabled && !!g.tariff.saved_flat && !pricedNow
+    const ro = (b.enabled && pricedNow) || restores ? refuseTeslaMateWrite(g.id) : null
+    if (ro) return HttpResponse.json(ro, { status: 409 })
     const now = new Date().toISOString()
     const was = g.tariff
     let saved = null as GeofenceTariff['saved_flat']
@@ -995,6 +1014,9 @@ export const handlers = [
     if (bad) return bad
     const g = geofences.find((f) => f.id === Number(params.id))
     if (!g?.tariff) return err(404, 'not_found', 'No schedule for this geofence')
+    const restores = g.tariff.enabled && !!g.tariff.saved_flat && g.cost_per_unit == null && g.session_fee == null
+    const ro = restores ? refuseTeslaMateWrite(g.id) : null
+    if (ro) return HttpResponse.json(ro, { status: 409 })
     if (g.tariff.enabled && g.tariff.saved_flat && g.cost_per_unit == null && g.session_fee == null) Object.assign(g, g.tariff.saved_flat)
     g.tariff = null
     await latency()

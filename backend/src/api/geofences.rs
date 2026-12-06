@@ -4,11 +4,13 @@ use serde::{Deserialize, Serialize};
 
 use super::{ApiJson, Id, rules};
 use crate::{
+    appdb::Tx2,
     db::{
         self,
         geofences::{self, Geofence, GeofenceImpact, GeofenceInput, RecalcOptions, RecalcResult},
     },
     error::{ApiResult, AppError},
+    geofence_backend::GeofenceBackend,
     state::AppState,
     tariff::{Rate, RateSchedule, store::GeofenceTariff},
     time::{Ts, parse_iso},
@@ -18,15 +20,41 @@ use crate::{
 #[utoipa::path(get, path = "/api/v1/geofences", tag = "geofences", responses((status = 200, description = "Geofences", body = Vec<Geofence>)))]
 pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<Geofence>>> {
     let (pool, app) = st.pools()?;
-    Ok(Json(geofences::list(pool, app).await?))
+    let mut list = geofences::list(pool, app).await?;
+    GeofenceBackend::of(&st).await.annotate(&st, &mut list).await?;
+    Ok(Json(list))
 }
 
-/// Create a geofence (in TeslaMate's table).
-#[utoipa::path(post, path = "/api/v1/geofences", tag = "geofences", request_body = GeofenceInput, responses((status = 201, description = "Created", body = Geofence)))]
+/// One geofence with its origin, after a write.
+async fn fetch(st: &AppState, b: GeofenceBackend, id: i64) -> ApiResult<Geofence> {
+    let (pool, app) = st.pools()?;
+    let mut g = geofences::get(pool, app, id).await?.ok_or_else(|| AppError::not_found("no such geofence"))?;
+    b.annotate(st, std::slice::from_mut(&mut g)).await?;
+    Ok(g)
+}
+
+
+/// Create a geofence (in TeslaMate's table; in a synced mirror in TeslaMate first).
+#[utoipa::path(
+    post,
+    path = "/api/v1/geofences",
+    tag = "geofences",
+    request_body = GeofenceInput,
+    responses(
+        (status = 201, description = "Created", body = Geofence),
+        (status = 409, description = "`geofences_read_only`: writes are off in the TeslaMateApi (synced mirror)", body = crate::error::ErrorBody),
+        (status = 502, description = "TeslaMateApi failed (synced mirror)", body = crate::error::ErrorBody)
+    )
+)]
 pub async fn create(State(st): State<AppState>, ApiJson(i): ApiJson<GeofenceInput>) -> ApiResult<(StatusCode, Json<Geofence>)> {
     i.validate().map_err(AppError::bad_request)?;
     let (pool, app) = st.pools()?;
-    Ok((StatusCode::CREATED, Json(geofences::create(pool, app, &i).await?)))
+    let b = GeofenceBackend::of(&st).await;
+    let mut tx = Tx2::begin(pool, app).await?;
+    let id = b.create_in(&st, &mut tx, &i).await?;
+    tx.commit(crate::appdb::CommitOrder::TmFirst).await?;
+    b.after_commit(&st).await;
+    Ok((StatusCode::CREATED, Json(fetch(&st, b, id).await?)))
 }
 
 /// Update a geofence.
@@ -36,12 +64,23 @@ pub async fn create(State(st): State<AppState>, ApiJson(i): ApiJson<GeofenceInpu
     tag = "geofences",
     params(("id" = i64, Path, minimum = 1, description = "Geofence id")),
     request_body = GeofenceInput,
-    responses((status = 200, description = "Updated", body = Geofence), (status = 404, description = "No such geofence", body = crate::error::ErrorBody))
+    responses(
+        (status = 200, description = "Updated", body = Geofence),
+        (status = 404, description = "No such geofence", body = crate::error::ErrorBody),
+        (status = 409, description = "`geofences_read_only`: writes are off in the TeslaMateApi (synced mirror)", body = crate::error::ErrorBody),
+        (status = 502, description = "TeslaMateApi failed (synced mirror)", body = crate::error::ErrorBody)
+    )
 )]
 pub async fn update(State(st): State<AppState>, Id(id): Id, ApiJson(i): ApiJson<GeofenceInput>) -> ApiResult<Json<Geofence>> {
     i.validate().map_err(AppError::bad_request)?;
     let (pool, app) = st.pools()?;
-    geofences::update(pool, app, id, &i).await?.map(Json).ok_or_else(|| AppError::not_found("no such geofence"))
+    let b = GeofenceBackend::of(&st).await;
+    let mut tx = Tx2::begin(pool, app).await?;
+    if !b.update_in(&st, &mut tx, id, &i).await? {
+        return Err(AppError::not_found("no such geofence"));
+    }
+    tx.commit(geofences::UPDATE_COMMIT_ORDER).await?;
+    Ok(Json(fetch(&st, b, id).await?))
 }
 
 /// Delete a geofence.
@@ -50,15 +89,41 @@ pub async fn update(State(st): State<AppState>, Id(id): Id, ApiJson(i): ApiJson<
     path = "/api/v1/geofences/{id}",
     tag = "geofences",
     params(("id" = i64, Path, minimum = 1, description = "Geofence id")),
-    responses((status = 204, description = "Deleted"), (status = 404, description = "No such geofence", body = crate::error::ErrorBody))
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = 404, description = "No such geofence", body = crate::error::ErrorBody),
+        (status = 409, description = "`geofences_read_only`: writes are off in the TeslaMateApi (synced mirror)", body = crate::error::ErrorBody),
+        (status = 502, description = "TeslaMateApi failed (synced mirror)", body = crate::error::ErrorBody)
+    )
 )]
 pub async fn delete(State(st): State<AppState>, Id(id): Id) -> ApiResult<StatusCode> {
     let (pool, app) = st.pools()?;
-    if geofences::delete(pool, app, id).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(AppError::not_found("no such geofence"))
+    let b = GeofenceBackend::of(&st).await;
+    let mut tx = Tx2::begin(pool, app).await?;
+    if !b.delete_in(&st, &mut tx, id).await? {
+        return Err(AppError::not_found("no such geofence"));
     }
+    tx.commit(geofences::DELETE_COMMIT_ORDER).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Copy an Aperture-only geofence to TeslaMate (synced mirror only); adopts TeslaMate's id.
+#[utoipa::path(
+    post,
+    path = "/api/v1/geofences/{id}/copy-to-teslamate",
+    tag = "geofences",
+    params(("id" = i64, Path, minimum = 1, description = "Geofence id")),
+    responses(
+        (status = 200, description = "The geofence under TeslaMate's id", body = Geofence),
+        (status = 404, description = "No such geofence", body = crate::error::ErrorBody),
+        (status = 409, description = "`geofence_sync_unavailable` / `geofences_read_only` / `already_in_teslamate`", body = crate::error::ErrorBody),
+        (status = 502, description = "TeslaMateApi failed", body = crate::error::ErrorBody)
+    )
+)]
+pub async fn copy_to_teslamate(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<Geofence>> {
+    let b = GeofenceBackend::of(&st).await;
+    let new = b.copy_to_teslamate(&st, id).await?;
+    Ok(Json(fetch(&st, b, new).await?))
 }
 
 /// What a geofence (draft) would match: charges and drive ends. Changes nothing.
@@ -145,12 +210,23 @@ pub struct TariffBody {
     tag = "geofences",
     params(("id" = i64, Path, minimum = 1, description = "Geofence id")),
     request_body = TariffBody,
-    responses((status = 200, description = "Tariff", body = GeofenceTariff), (status = 404, description = "No such geofence", body = crate::error::ErrorBody))
+    responses(
+        (status = 200, description = "Tariff", body = GeofenceTariff),
+        (status = 404, description = "No such geofence", body = crate::error::ErrorBody),
+        (status = 409, description = "`geofences_read_only`: writes are off in the TeslaMateApi (synced mirror)", body = crate::error::ErrorBody),
+        (status = 502, description = "TeslaMateApi failed (synced mirror)", body = crate::error::ErrorBody)
+    )
 )]
 pub async fn put_tariff(State(st): State<AppState>, Id(id): Id, ApiJson(b): ApiJson<TariffBody>) -> ApiResult<Json<GeofenceTariff>> {
     b.schedule.validate().map_err(AppError::bad_request)?;
     let (pool, app) = tariff_pool(&st).await?;
-    let t = crate::tariff::store::set(pool, app, id, b.enabled, &b.schedule).await?.ok_or_else(|| AppError::not_found("no such geofence"))?;
+    let gb = GeofenceBackend::of(&st).await;
+    let mut tx = Tx2::begin(pool, app).await?;
+    if gb.set_tariff_in(&st, &mut tx, id, b.enabled, &b.schedule).await?.is_none() {
+        return Err(AppError::not_found("no such geofence"));
+    }
+    tx.commit(crate::tariff::store::set_commit_order(b.enabled)).await?;
+    let t = crate::tariff::store::get(app, id).await?.ok_or_else(|| AppError::not_found("no such geofence"))?;
     if t.enabled {
         st.tariffs.wake();
     }
@@ -163,15 +239,22 @@ pub async fn put_tariff(State(st): State<AppState>, Id(id): Id, ApiJson(b): ApiJ
     path = "/api/v1/geofences/{id}/tariff",
     tag = "geofences",
     params(("id" = i64, Path, minimum = 1, description = "Geofence id")),
-    responses((status = 204, description = "Deleted"), (status = 404, description = "No schedule", body = crate::error::ErrorBody))
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = 404, description = "No schedule", body = crate::error::ErrorBody),
+        (status = 409, description = "`geofences_read_only`: writes are off in the TeslaMateApi (synced mirror)", body = crate::error::ErrorBody),
+        (status = 502, description = "TeslaMateApi failed (synced mirror)", body = crate::error::ErrorBody)
+    )
 )]
 pub async fn delete_tariff(State(st): State<AppState>, Id(id): Id) -> ApiResult<StatusCode> {
     let (pool, app) = tariff_pool(&st).await?;
-    if crate::tariff::store::delete(pool, app, id).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(AppError::not_found("no schedule for this geofence"))
+    let gb = GeofenceBackend::of(&st).await;
+    let mut tx = Tx2::begin(pool, app).await?;
+    if !gb.delete_tariff_in(&st, &mut tx, id).await? {
+        return Err(AppError::not_found("no schedule for this geofence"));
     }
+    tx.commit(crate::tariff::store::DELETE_COMMIT_ORDER).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize, utoipa::ToSchema, garde::Validate)]

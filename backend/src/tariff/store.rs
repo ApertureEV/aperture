@@ -272,6 +272,19 @@ pub async fn set(tm: &PgPool, app: &AppDb, geofence_id: i64, enabled: bool, sche
 /// Deletes the schedule (restoring the flat tariff if it was enabled). Returns false if there was none.
 pub async fn delete(tm: &PgPool, app: &AppDb, geofence_id: i64) -> Result<bool, sqlx::Error> {
     let mut tx = Tx2::begin(tm, app).await?;
+    if !delete_in(&mut tx, geofence_id).await? {
+        return Ok(false);
+    }
+    // Flat tariff restored first: a crash leaves the (disabled-in-effect) row, deleted on retry.
+    tx.commit(DELETE_COMMIT_ORDER).await?;
+    Ok(true)
+}
+
+/// How [`delete_in`] commits with two databases (see [`delete`]).
+pub const DELETE_COMMIT_ORDER: CommitOrder = CommitOrder::TmFirst;
+
+/// [`delete`] inside `tx`. Returns false if there was no schedule.
+pub async fn delete_in(tx: &mut Tx2, geofence_id: i64) -> Result<bool, sqlx::Error> {
     // Geofence first, then the schedule row (the lock order of `set_in`).
     let _ = flat_for_update(tx.tm(), geofence_id).await?;
     let Some(t) = sqlx::query(crate::sqlf!("{SELECT} WHERE geofence_id = $1 FOR UPDATE"))
@@ -285,11 +298,9 @@ pub async fn delete(tm: &PgPool, app: &AppDb, geofence_id: i64) -> Result<bool, 
         return Ok(false);
     };
     if t.enabled {
-        set_in(&mut tx, geofence_id, false, &t.schedule).await?;
+        set_in(tx, geofence_id, false, &t.schedule).await?;
     }
     sqlx::query("DELETE FROM aperture.geofence_tariffs WHERE geofence_id = $1").bind(geofence_id).execute(tx.app()).await?;
-    // Flat tariff restored first: a crash leaves the (disabled-in-effect) row, deleted on retry.
-    tx.commit(CommitOrder::TmFirst).await?;
     Ok(true)
 }
 

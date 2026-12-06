@@ -219,6 +219,8 @@ export const api = {
   createGeofence: (g: GeofenceInput) => request<Geofence>('/geofences', { method: 'POST', body: g }),
   updateGeofence: (id: number, g: GeofenceInput) => request<Geofence>(`/geofences/${id}`, { method: 'PUT', body: g }),
   deleteGeofence: (id: number) => request<void>(`/geofences/${id}`, { method: 'DELETE' }),
+  /** Synced mirror: creates an Aperture-only geofence in TeslaMate; the returned id may differ. */
+  copyGeofenceToTeslaMate: (id: number) => request<Geofence>(`/geofences/${id}/copy-to-teslamate`, { method: 'POST' }),
   geofenceImpact: (g: GeofenceInput & { id?: number }, signal?: AbortSignal) =>
     request<GeofenceImpact>('/geofences/impact', { method: 'POST', body: g, signal }),
   recalculateCosts: (id: number, body: RecalcInput) =>
