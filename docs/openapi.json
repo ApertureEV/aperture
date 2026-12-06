@@ -5385,7 +5385,7 @@
         "tags": [
           "geofences"
         ],
-        "summary": "Create a geofence (in TeslaMate's table).",
+        "summary": "Create a geofence (in TeslaMate's table; in a synced mirror in TeslaMate first).",
         "operationId": "geofences_create",
         "parameters": [
           {
@@ -5452,6 +5452,16 @@
               }
             }
           },
+          "409": {
+            "description": "`geofences_read_only`: writes are off in the TeslaMateApi (synced mirror)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "413": {
             "description": "`payload_too_large`: the body is over the limit (64 KiB)",
             "content": {
@@ -5484,6 +5494,16 @@
           },
           "500": {
             "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "TeslaMateApi failed (synced mirror)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5715,6 +5735,16 @@
               }
             }
           },
+          "409": {
+            "description": "`geofences_read_only`: writes are off in the TeslaMateApi (synced mirror)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "413": {
             "description": "`payload_too_large`: the body is over the limit (64 KiB)",
             "content": {
@@ -5747,6 +5777,16 @@
           },
           "500": {
             "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "TeslaMateApi failed (synced mirror)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5838,6 +5878,16 @@
               }
             }
           },
+          "409": {
+            "description": "`geofences_read_only`: writes are off in the TeslaMateApi (synced mirror)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "413": {
             "description": "`payload_too_large`: the body is over the limit (64 KiB)",
             "content": {
@@ -5870,6 +5920,168 @@
           },
           "500": {
             "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "TeslaMateApi failed (synced mirror)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/geofences/{id}/copy-to-teslamate": {
+      "post": {
+        "tags": [
+          "geofences"
+        ],
+        "summary": "Copy an Aperture-only geofence to TeslaMate (synced mirror only); adopts TeslaMate's id.",
+        "operationId": "geofences_copy_to_teslamate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Geofence id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "X-Aperture",
+            "in": "header",
+            "description": "CSRF guard; must be `1`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The geofence under TeslaMate's id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Geofence"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such geofence",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`geofence_sync_unavailable` / `geofences_read_only` / `already_in_teslamate`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`payload_too_large`: the body is over the limit (64 KiB)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`: a body that is not `application/json`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "TeslaMateApi failed",
             "content": {
               "application/json": {
                 "schema": {
@@ -6209,6 +6421,16 @@
               }
             }
           },
+          "409": {
+            "description": "`geofences_read_only`: writes are off in the TeslaMateApi (synced mirror)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "413": {
             "description": "`payload_too_large`: the body is over the limit (64 KiB)",
             "content": {
@@ -6241,6 +6463,16 @@
           },
           "500": {
             "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "TeslaMateApi failed (synced mirror)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6332,6 +6564,16 @@
               }
             }
           },
+          "409": {
+            "description": "`geofences_read_only`: writes are off in the TeslaMateApi (synced mirror)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "413": {
             "description": "`payload_too_large`: the body is over the limit (64 KiB)",
             "content": {
@@ -6364,6 +6606,16 @@
           },
           "500": {
             "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "TeslaMateApi failed (synced mirror)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14672,7 +14924,8 @@
           "billing_type",
           "inserted_at",
           "updated_at",
-          "stats"
+          "stats",
+          "origin"
         ],
         "properties": {
           "id": {
@@ -14730,6 +14983,10 @@
                 "type": "null"
               }
             ]
+          },
+          "origin": {
+            "$ref": "#/components/schemas/GeofenceOrigin",
+            "description": "Whose geofence this is (docs/API.md `GeofenceOrigin`); set by `crate::geofence_backend`."
           }
         }
       },
@@ -14832,6 +15089,14 @@
         },
         "additionalProperties": false
       },
+      "GeofenceOrigin": {
+        "type": "string",
+        "description": "`GeofenceOrigin` in docs/API.md.",
+        "enum": [
+          "teslamate",
+          "aperture"
+        ]
+      },
       "GeofenceRef": {
         "type": "object",
         "required": [
@@ -14869,6 +15134,15 @@
             "format": "int64"
           }
         }
+      },
+      "GeofenceSync": {
+        "type": "string",
+        "description": "`GeofenceSync` in docs/API.md.",
+        "enum": [
+          "aperture_only",
+          "synced",
+          "synced_read_only"
+        ]
       },
       "GeofenceTariff": {
         "type": "object",
@@ -16488,6 +16762,17 @@
               "null"
             ],
             "description": "Basic-auth user name (not a secret); `null` for bearer."
+          },
+          "geofences": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GeofenceSync",
+                "description": "How geofences relate to TeslaMate; `null` in `teslamate` mode."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

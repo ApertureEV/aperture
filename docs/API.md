@@ -93,7 +93,16 @@ interface MirrorStatus {
                                     from env / _FILE), or saved in the UI (aperture.settings + secrets.age); null = none */;
   provider: MirrorProvider | null /* "myteslamate" for a *.api.myteslamate.com host, else "teslamateapi"; null = none */;
   user: string | null            /* Basic-auth user name (not a secret); null for bearer */;
+  geofences: GeofenceSync | null /* how geofences relate to the user's TeslaMate; null in "teslamate" mode (Aperture
+                                    edits TeslaMate's own table there). See "Data source: MyTeslaMate" → Geofences */;
 }
+// "aperture_only": the TeslaMateApi has no geofence endpoints (every released TeslaMateApi, MyTeslaMate): geofences
+//                  live in Aperture only;
+// "synced": the TeslaMateApi serves /api/v1/geofences and accepts writes: TeslaMate's geofences are mirrored and every
+//           edit goes to TeslaMate first;
+// "synced_read_only": geofences are mirrored, but the TeslaMateApi refuses writes (ENABLE_GEOFENCE_WRITES is off):
+//                     TeslaMate's geofences are view-only, Aperture-only ones stay editable.
+type GeofenceSync = "aperture_only" | "synced" | "synced_read_only";
 type MirrorProvider = "myteslamate" /* MyTeslaMate's hosted "TeslaMate API" add-on */ | "teslamateapi" /* self-hosted TeslaMateApi */;
 // GET /api/v1/setup (authenticated): what the first-run onboarding needs.
 //   "teslamate": TeslaMate's database (DATABASE_*) is configured (self-hosted TeslaMate; not switchable from the UI);
@@ -373,7 +382,12 @@ interface Geofence {
   inserted_at: ISO; updated_at: ISO;
   stats: { charges: number; drives_start: number; drives_end: number };
   tariff: GeofenceTariff | null /* time-of-use schedule, if one was ever saved */;
+  origin: GeofenceOrigin;
 }
+// "teslamate": TeslaMate's geofence (always in "teslamate" mode; mirrored from the TeslaMateApi in a synced mirror).
+// "aperture": exists in Aperture only (every geofence of an "aperture_only" mirror; in a synced mirror, the ones made
+// before sync was possible or while writes were off). Only "aperture" ones can be copied to TeslaMate.
+type GeofenceOrigin = "teslamate" | "aperture";
 interface GeofenceInput { name: string; latitude: number; longitude: number; radius: number; billing_type: "per_kwh" | "per_minute"; cost_per_unit: number | null; session_fee: number | null }
 interface GeofenceImpact { // preview of what saving would change
   charges_matched: number; drives_start_matched: number; drives_end_matched: number;
@@ -1109,6 +1123,7 @@ interface CommandLogEntry {
 | GET | `/api/v1/geofences/:id/tariff` | `GeofenceTariff` | 404 `not_found` when none was saved |
 | PUT | `/api/v1/geofences/:id/tariff` | `GeofenceTariff` | body `{enabled: boolean, schedule: RateSchedule}`; 400 on an invalid schedule. Enable records + clears TeslaMate's flat `cost_per_unit`/`session_fee`; disable restores them |
 | DELETE | `/api/v1/geofences/:id/tariff` | 204 | restores the flat tariff if enabled, then deletes the schedule |
+| POST | `/api/v1/geofences/:id/copy-to-teslamate` | `Geofence` | bodiless; synced mirror only: creates the Aperture-only geofence in TeslaMate and adopts TeslaMate's id (the returned `Geofence.id` may differ). 409 `geofence_sync_unavailable` (not a `synced` mirror), `geofences_read_only`, `already_in_teslamate`; 502 `teslamate_api_error` |
 | POST | `/api/v1/tariffs/preview` | `TariffPreview` | body `{schedule: RateSchedule, from?: ISO, to?: ISO}` (default: the current local week, Mon 00:00 → next Mon; ≤ 31 days); read-only, validates |
 | POST | `/api/v1/cars/:id/commands/:command` | `CommandResult` | **only registered when car control is enabled** (else 404). Body `CarCommandRequest`. See "Car control" |
 | GET | `/api/v1/commands/log` | `CommandLogEntry[]` | newest first, `?limit=` (default 50, max 500), `?car_id=`; only registered when car control is enabled |
@@ -1161,6 +1176,12 @@ interface CommandLogEntry {
 ## Implementation notes (backend, binding)
 - `POST /geofences` returns **201**.
 - Geofence PUT/DELETE: rows that leave a fence are moved to the nearest *other* containing geofence, else set to NULL (TeslaMate's own behaviour).
+- Geofence writes in a synced mirror (`MirrorStatus.geofences` `synced` / `synced_read_only`; see "Data source:
+  MyTeslaMate" → Geofences) cover `POST`/`PUT`/`DELETE /geofences`, `PUT`/`DELETE /geofences/:id/tariff` and Ion's
+  geofence proposals (apply and undo): a change to a TeslaMate geofence goes to the TeslaMateApi first and is kept
+  locally only when that succeeds. Errors: 409 `geofences_read_only` (writes are off upstream), 502
+  `teslamate_api_error` (any other upstream failure; short message, nothing changed locally), 400 `invalid_request`
+  for a TeslaMate geofence with `radius ≥ 5000` (TeslaMate's limit).
 - Free supercharging applies when the session's `fast_charger_type` starts with `Tesla` and `car_settings.free_supercharging` is on.
 - Time-of-use pricing (`backend/src/tariff/`, the shared model also used by charge scheduling):
   - Storage: `aperture.geofence_tariffs(geofence_id PK, schedule jsonb, enabled, enabled_at, saved_flat jsonb, updated_at)`
@@ -1177,10 +1198,12 @@ interface CommandLogEntry {
     rounded to cents.
   - Writes: `charging_processes.cost` plus `aperture.cost_sources(source = 'schedule', cost)`. A cost whose source is
     `manual` (and still equals the manual value) is never overwritten unless `overwrite_manual: true` (flat mode too).
+  - In a synced mirror, enabling/disabling/deleting a schedule on a TeslaMate geofence writes the changed
+    `billing_type`/`cost_per_unit`/`session_fee` to the TeslaMateApi first (see "Data source: MyTeslaMate" → Geofences).
   - Background job (every 5 min, and right after a schedule is enabled): finished sessions in geofences with an enabled
     schedule, `cost IS NULL`, ending after `enabled_at`. Older sessions are priced only through `recalculate-costs`.
   - DCFC Tracker skips sessions in geofences with an enabled schedule.
-- Error codes: `schema_mismatch` (503, see "TeslaMate schema check"), `unauthorized` (401, also for users outside the allowlist), `csrf` (403), `bad_request` (400, e.g. login when not in password mode), `too_many_requests` (429 login throttle), `not_found` (404), `egress_blocked` (400: a saved notification/webhook/TeslaMateApi URL is not an allowed private Docker-network address, see docs/NETWORK.md).
+- Error codes: `teslamate_api_error` (502: a synced mirror's TeslaMateApi refused or failed a geofence write), `geofences_read_only` (409), `schema_mismatch` (503, see "TeslaMate schema check"), `unauthorized` (401, also for users outside the allowlist), `csrf` (403), `bad_request` (400, e.g. login when not in password mode), `too_many_requests` (429 login throttle), `not_found` (404), `egress_blocked` (400: a saved notification/webhook/TeslaMateApi URL is not an allowed private Docker-network address, see docs/NETWORK.md).
 - Outbound HTTP (backend only) goes through `backend/src/egress.rs`. External: `dcfctracker.com`, opt-in `api.eia.gov` / `www.ecb.europa.eu` (fuel prices / exchange rates), the selected AI provider (`api.anthropic.com` | `api.openai.com` | `generativelanguage.googleapis.com`; no custom base URL), `<team>.cloudflareaccess.com`, the selected Tesla Fleet provider (see "Tesla Fleet connection"), HTTPS:443 only, each only when its feature is configured. The `local` AI provider is internal. Internal (ntfy/webhook, TeslaMateApi): RFC 1918 / `fd00::/8` only (plus `100.64.0.0/10` with `APERTURE_EGRESS_ALLOW_TAILNET=1`). URLs that users save for internal services are checked with `egress::validate_internal_url` before they are stored.
 - In password mode `Me.user` is `"admin"`.
 - The SPA's static assets are served without auth; `/api/*` (except `health` and `auth/login`) and `/tiles/*` require it.
@@ -1650,13 +1673,9 @@ Aperture never uses `streaming.myteslamate.com` (it would take over the hosted T
 - Live: `/status` is polled every 30 s while a client is connected to `/api/v1/stream` (else every 5 min) and fed into
   the same live hub as MQTT. State changes seen by the poller are appended to `states` (so sleep/vampire stats only
   cover the time Aperture has been running; the MyTeslaMate fork's `/parkings` is not used).
-- Writes (geofences, costs, tariffs, Tesla bills) work on Aperture's copy only and are never sent to TeslaMateApi.
-  **Geofences are "Aperture only"** in this mode: TeslaMateApi has no geofence endpoints (upstream 1.25 and the
-  MyTeslaMate fork, checked 2026-12-01), so Aperture can neither read the user's TeslaMate geofences nor write them.
-  The UI labels the Geofences page "Aperture only" (`Health.source === "teslamateapi"`). After every sync run, rows
-  without a geofence get the nearest geofence containing their position (`db::geofences::assign_all_unassigned`,
-  TeslaMate's own rule). When TeslaMateApi gains geofence endpoints, this mode will sync them instead.
-  A later sync never overwrites `cost`, `geofence_id` or `start/end_geofence_id` that Aperture set.
+- Writes (costs, tariffs, Tesla bills) work on Aperture's copy only and are never sent to TeslaMateApi. Geofences are
+  the exception when the TeslaMateApi supports them (see "Geofences" below). A later sync never overwrites `cost`, and
+  changes a drive's/charge's `geofence_id` / `start/end_geofence_id` only by the geofence rules below.
 - Not available in this mode: TPMS history, positions outside drives, car commands through this TeslaMateApi.
 - Endpoints: `GET /api/v1/setup` → `SetupStatus`; `GET /api/v1/mirror` → `MirrorStatus`; `POST /api/v1/mirror/sync`
   → 202 `MirrorStatus` (409 `busy` while a run is active; 404 `not_found` while no mirror is configured);
@@ -1675,6 +1694,71 @@ Aperture never uses `streaming.myteslamate.com` (it would take over the hosted T
     "Managed on the MyTeslaMate page" link when its provider is `myteslamate`.
   - **Settings → Data source** stays for self-hosted TeslaMate and a self-hosted TeslaMateApi.
   - While the backfill is incomplete, history screens show "Importing your history…" with the progress.
+
+### Geofences (`MirrorStatus.geofences`)
+
+Released TeslaMateApi versions (upstream 1.25 and the MyTeslaMate fork, checked 2026-12-01) have no geofence
+endpoints. A **proposed, not yet released** TeslaMateApi change adds them: `GET`/`POST /api/v1/geofences` and
+`GET`/`PUT`/`DELETE /api/v1/geofences/:id`. Geofence JSON `{geofence_id, name, latitude, longitude, radius (m,
+1..4999), billing_type, cost_per_unit, session_fee, inserted_at, updated_at}`; list `{"data":{"geofences":[…]}}`, one /
+create / update `{"data":{"geofence":{…}}}`, delete `{"data":{"geofence_id":1}}`; `PUT` fields are optional (omitted =
+unchanged). Create answers 201 (Aperture accepts any 2xx); unknown/bad id → 404 `geofence not found`; invalid body →
+400 (the message may name several fields), over 64 KiB → 413, database errors → 500; the list is ordered by
+`name COLLATE "C"`, then id. Writes are off unless the TeslaMateApi runs with `ENABLE_GEOFENCE_WRITES=true` (else 403
+`{"error":"geofence writes are disabled (set ENABLE_GEOFENCE_WRITES=true)"}`) and use the same auth as its command
+endpoints; each write reassigns TeslaMate's drives and charges like TeslaMate's own `Locations.apply_geofence`.
+Aperture uses them when present and keeps today's behaviour otherwise (`backend/src/mirror/geofences.rs`, the write
+path in `backend/src/geofence_backend.rs`).
+
+- **Detection** (every sync run, right after `/cars` succeeded): `GET /geofences` answering 404 (any body) =
+  not supported (MyTeslaMate's ingress also answers 404 for a disabled add-on, so this only counts after `/cars`
+  worked in the same run). A list = supported. Writes: a side-effect-free probe on every run, `PUT
+  /geofences/2147483647` with `{}`: 403 with the message above = read-only, 404 = writes allowed, anything else keeps
+  what was known. A real write answering that 403 switches to read-only at once. Other errors on `GET /geofences` keep
+  the previous state and don't fail the run. Stored in `aperture.mirror_geofences(id = 1, supported, writes
+  'unknown'|'allowed'|'denied', checked_at)`. `MirrorStatus.geofences`: not supported → `aperture_only`; writes
+  denied → `synced_read_only`; else `synced` (unknown counts as allowed). Switching to another instance with
+  `reset: true` forgets the state and makes every geofence Aperture-only.
+- **Origin**: `aperture.geofence_origin(geofence_id PK, origin 'aperture'|'teslamate')`; no row = `aperture`.
+  `Geofence.origin` reads it in mirror mode (always `teslamate` in "teslamate" mode).
+- **Read sync** (when supported; one transaction holding the geofence sync lock `pg_advisory_xact_lock(74612027)`,
+  which every synced write takes too). TeslaMate is the source of truth:
+  1. **Id collisions**: each Aperture-only geofence whose id is also a TeslaMate id is **renumbered** to
+     `max(local ids, TeslaMate ids) + 1, + 2, …`: the row is copied under the new id, every reference moves
+     (`drives.start_geofence_id` / `end_geofence_id`, `charging_processes.geofence_id`, `aperture.geofence_tariffs`,
+     `aperture.geofence_origin`, `hidden_geofence_ids` in the `parking` setting, the target and payload ids of
+     pending Ion proposals and the undo ids of applied ones), then the old row is deleted. This runs on every sync, so a
+     later collision (a new TeslaMate geofence taking an id Aperture used meanwhile) is handled the same way.
+  2. **Upsert** each TeslaMate geofence under its own id (origin `teslamate`).
+  3. **Delete** TeslaMate-origin geofences that disappeared upstream: their drives/charges are released as TeslaMate
+     does (nearest other containing geofence, else NULL) and their `aperture.geofence_tariffs` row is deleted, like
+     a local delete.
+  4. **Reassign**: TeslaMateApi doesn't expose drives'/charges' geofence ids, so for every geofence that is new,
+     moved/resized or deleted, each drive start/end and charge whose position is inside its old or new circle gets the
+     nearest containing geofence, else NULL (TeslaMate's `apply_geofence`). Costs are never touched.
+  5. The id sequence moves past `max(id)`, so a geofence created locally doesn't take a TeslaMate id.
+  After every run (any mode), rows without a geofence get the nearest one containing their position
+  (`db::geofences::assign_all_unassigned`, TeslaMate's rule).
+- **Writes** (`synced`): creating a geofence `POST`s it upstream and adopts the returned row and id. Editing,
+  deleting or a tariff change on a TeslaMate geofence first runs locally inside one transaction, with the usual tariff
+  semantics (enabling a schedule clears `cost_per_unit`/`session_fee` and keeps them in `saved_flat`; disabling
+  restores them; an edit while a schedule is enabled keeps the flat price in `saved_flat`). Then the resulting fields
+  go upstream (`PUT` with every field; `null` clears a price) or the `DELETE` does; the returned row is applied, rows
+  are reassigned as in step 4, and the transaction commits only when the TeslaMateApi succeeded. Otherwise 409
+  `geofences_read_only` (its 403) or 502 `teslamate_api_error` (anything else), and nothing changes locally. A change
+  that leaves the geofence's fields as they were (e.g. enabling a schedule on an unpriced geofence) sends nothing. A
+  geofence already gone upstream (404 on `DELETE`) is deleted locally too.
+- **Read-only** (`synced_read_only`): a write that would change a TeslaMate geofence is refused with 409
+  `geofences_read_only`. Aperture-only geofences stay editable, and new geofences are created Aperture-only.
+- **Copy to TeslaMate** (`POST /geofences/:id/copy-to-teslamate`, `synced` only): `POST`s the Aperture-only geofence
+  upstream and adopts the returned id with the same renumbering (an Aperture-only geofence already holding that id is
+  renumbered first); its schedule, assignments and parking setting follow it.
+- **Caveat**: the TeslaMateApi can't notify TeslaMate itself, so TeslaMate's live "current geofence" of a parked car
+  updates when the car next moves; new drives and charges use the new geofences at once.
+- **UI** (Geofences page, by `MirrorStatus.geofences`): `aperture_only` → eyebrow "Aperture only" and today's
+  subtitle; `synced` → a subtle "Synced with TeslaMate" note; `synced_read_only` → TeslaMate geofences open
+  view-only with the hint "Turn on geofence editing in your TeslaMateApi (ENABLE_GEOFENCE_WRITES)". In both synced
+  modes Aperture-only rows show a small "Aperture only" badge, and in `synced` a "Copy to TeslaMate" button.
 
 ## Car control (TeslaMateApi, optional)
 

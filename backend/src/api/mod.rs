@@ -403,6 +403,7 @@ fn protected_routes(read_only: bool, st: Option<&AppState>) -> OpenApiRouter<App
         .add(routes!(geofences::impact))
         .add(routes!(geofences::update))
         .add(routes!(geofences::delete))
+        .add(routes!(geofences::copy_to_teslamate))
         .add(routes!(geofences::recalculate))
         .add(routes!(geofences::get_tariff))
         .add(routes!(geofences::put_tariff))

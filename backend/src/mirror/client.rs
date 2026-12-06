@@ -213,6 +213,41 @@ impl<'a> Client<'a> {
         }
         Ok(v)
     }
+
+    /// One request whose status the caller interprets (the geofence endpoints, `super::geofences`):
+    /// returns the HTTP status and the JSON body (`Null` when the body is not JSON). Only network,
+    /// policy and oversized-body errors are `Err`. Writes carry a JSON body and a 15 s timeout.
+    pub async fn raw(&self, method: reqwest::Method, path: &str, body: Option<&Value>) -> Result<(u16, Value), MirrorError> {
+        let r = self.raw_inner(method, path, body).await;
+        self.mirror.note(r.as_ref().map(|_| ()));
+        r
+    }
+
+    async fn raw_inner(&self, method: reqwest::Method, path: &str, body: Option<&Value>) -> Result<(u16, Value), MirrorError> {
+        let url = url::Url::parse(&format!("{}/api/v1{path}", self.base)).map_err(|_| MirrorError::Blocked("invalid URL".into()))?;
+        self.wait_turn().await;
+        let mut req = self
+            .http
+            .request(method, url.as_str())
+            .map_err(egress_error)?
+            .header(reqwest::header::AUTHORIZATION, auth_header(&self.cfg))
+            .header(reqwest::header::ACCEPT, "application/json");
+        if let Some(b) = body {
+            req = req
+                .timeout(Duration::from_secs(15))
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(serde_json::to_vec(b).map_err(|_| MirrorError::Upstream("invalid request body".into()))?);
+        }
+        let resp = req.send().await.map_err(|e| net_error(&e))?;
+        let status = resp.status().as_u16();
+        let bytes = egress::read_limited(resp, MAX_BODY).await.map_err(egress_error)?;
+        Ok((status, serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
+    }
+}
+
+/// TeslaMateApi's `{"error": "..."}` text of a raw response, shortened (never echoed values beyond that).
+pub fn error_text(v: &Value) -> Option<String> {
+    v.get("error").and_then(Value::as_str).map(short)
 }
 
 #[cfg(test)]

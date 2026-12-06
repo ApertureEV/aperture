@@ -7,10 +7,14 @@
 //                               MyTeslaMate connection switches to "importing"
 //   ?mockSource=mirror        → MyTeslaMate mirror, history fully imported (saved in Settings)
 //   ?mockSource=importing     → MyTeslaMate mirror, first import still running (the banner shows)
+// Geofence sync in mirror modes (docs/API.md "Data source: MyTeslaMate" → Geofences), also remembered:
+//   ?mockGeofences=aperture_only     → the TeslaMateApi has no geofence endpoints (default; today's TeslaMateApi)
+//   ?mockGeofences=synced            → geofences synced with TeslaMate, writes allowed
+//   ?mockGeofences=synced_read_only  → synced, but writes are off upstream (ENABLE_GEOFENCE_WRITES)
 // The connection test accepts any password except "wrong-password" (401).
 import { delay, http, HttpResponse } from 'msw'
 import { API_BASE } from '@/api/client'
-import type { DataSource, MirrorConfigInput, MirrorProvider, MirrorStatus, MirrorTestResult, SetupStatus } from '@/api/types'
+import type { DataSource, GeofenceSync, MirrorConfigInput, MirrorProvider, MirrorStatus, MirrorTestResult, SetupStatus } from '@/api/types'
 import { checkMirrorUrl } from '@/lib/mirror'
 import { param } from './auth'
 import { mockEncryption, mockInternet, mockViewOnly } from './control'
@@ -48,6 +52,20 @@ export function mockSourceMode(): MockSourceMode {
 const mirrorMode = (m = mockSourceMode()) => m === 'mirror' || m === 'importing'
 export const mockSource = (): DataSource => (mirrorMode() ? 'teslamateapi' : 'teslamate')
 
+export const MOCK_GEOFENCES_KEY = 'aperture.mockGeofences'
+/** Test hook: overrides the ?mockGeofences switch (null = use the switch). */
+let forcedGeofences: GeofenceSync | null = null
+export function setMockGeofenceSync(mode: GeofenceSync | null) {
+  forcedGeofences = mode
+}
+/** `MirrorStatus.geofences`: null in "teslamate" mode, else the switch (default "aperture_only"). */
+export function mockGeofenceSync(mode = mockSourceMode()): GeofenceSync | null {
+  if (!mirrorMode(mode)) return null
+  if (forcedGeofences) return forcedGeofences
+  const v = param('mockGeofences', MOCK_GEOFENCES_KEY)
+  return v === 'synced' || v === 'synced_read_only' ? v : 'aperture_only'
+}
+
 /** The connection saved in the mock (the default demo one until the onboarding saves another). */
 const saved = { host: MOCK_TMAPI_HOST, user: 'demo' as string | null, last4: 'x7Qe', auth: 'basic' as 'basic' | 'bearer' }
 
@@ -73,7 +91,7 @@ export function mirrorStatus(now = Date.now()): MirrorStatus {
       source: 'teslamate', host: null, auth: null, token_last4: null, reachable: null, blocked_reason: null, syncing: false,
       last_sync_at: null, last_success_at: null, last_error: null, live_polled_at: null,
       counts: { cars: 0, drives: 0, drives_with_path: 0, charges: 0, charges_with_curve: 0, updates: 0 }, backfill_complete: true,
-      config_source: null, provider: null, user: null,
+      config_source: null, provider: null, user: null, geofences: null,
     }
   state.startedAt ||= now
   state.lastSyncAt ||= now - 3 * 60_000
@@ -105,6 +123,7 @@ export function mirrorStatus(now = Date.now()): MirrorStatus {
     config_source: 'settings',
     provider: providerOfHost(saved.host),
     user: saved.auth === 'basic' ? saved.user : null,
+    geofences: mockGeofenceSync(mode),
   }
 }
 

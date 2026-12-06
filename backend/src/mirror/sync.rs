@@ -27,6 +27,10 @@ pub struct RunSummary {
     pub updates: usize,
     pub details: usize,
     pub detail_errors: usize,
+    /// TeslaMate geofences mirrored (0 when the TeslaMateApi has no geofence endpoints).
+    pub geofences: usize,
+    /// Aperture-only geofences renumbered because TeslaMate uses their id: (old, new).
+    pub renumbered_geofences: Vec<(i64, i64)>,
 }
 
 fn start_param(through: Option<DateTime<Utc>>) -> Vec<(&'static str, String)> {
@@ -166,6 +170,11 @@ pub async fn run(c: &Client<'_>, pool: &PgPool) -> Result<RunSummary, MirrorErro
             sum.cars += 1;
         }
     }
+    // Geofences (docs/API.md "Data source: MyTeslaMate" → Geofences): only after /cars worked, so
+    // a 404 means "no geofence endpoints", not MyTeslaMate's disabled add-on.
+    let geo = super::geofences::sync(c, pool).await?;
+    sum.geofences = geo.upstream;
+    sum.renumbered_geofences = geo.renumbered;
     for car in store::car_ids(pool).await? {
         sum.drives += sync_drives(c, pool, car).await?;
         sum.charges += sync_charges(c, pool, car).await?;
@@ -178,7 +187,7 @@ pub async fn run(c: &Client<'_>, pool: &PgPool) -> Result<RunSummary, MirrorErro
             sum.detail_errors += 1;
         }
     }
-    // Aperture-only geofences (docs/API.md): new rows get them like TeslaMate would assign.
+    // New rows get the geofence containing them, like TeslaMate would assign (docs/API.md).
     crate::db::geofences::assign_all_unassigned(pool).await?;
     Ok(sum)
 }

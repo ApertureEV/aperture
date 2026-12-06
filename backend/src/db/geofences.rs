@@ -53,6 +53,18 @@ pub struct Geofence {
     pub stats: GeofenceStats,
     /// Time-of-use schedule, if one was ever saved (see `crate::tariff`).
     pub tariff: Option<GeofenceTariff>,
+    /// Whose geofence this is (docs/API.md `GeofenceOrigin`); set by `crate::geofence_backend`.
+    pub origin: GeofenceOrigin,
+}
+
+/// `GeofenceOrigin` in docs/API.md.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum GeofenceOrigin {
+    /// TeslaMate's (always in `teslamate` mode; mirrored from a TeslaMateApi in a synced mirror).
+    Teslamate,
+    /// Exists in Aperture only (TeslaMateApi mirror).
+    Aperture,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, utoipa::ToSchema, garde::Validate)]
@@ -147,6 +159,7 @@ fn read(r: &PgRow) -> Result<Geofence, sqlx::Error> {
             drives_end: r.try_get("n_end")?,
         },
         tariff: None,
+        origin: GeofenceOrigin::Teslamate,
     })
 }
 
@@ -190,7 +203,7 @@ async fn assign_unassigned(tx: &mut PgConnection, id: i64, i: &GeofenceInput) ->
 /// Rows assigned to `id` whose position is not inside the circle (or all of
 /// them when `circle` is `None`) move to the nearest other containing geofence,
 /// or `NULL`.
-async fn release(tx: &mut PgConnection, id: i64, circle: Option<&GeofenceInput>) -> Result<(), sqlx::Error> {
+pub(crate) async fn release(tx: &mut PgConnection, id: i64, circle: Option<&GeofenceInput>) -> Result<(), sqlx::Error> {
     for (table, gcol, pcol) in TARGETS {
         let outside = match circle {
             Some(_) => format!("AND NOT {}", inside("$2::float8", "$3::float8", "$4::float8", "p")),
@@ -216,6 +229,26 @@ async fn release(tx: &mut PgConnection, id: i64, circle: Option<&GeofenceInput>)
                 .execute(&mut *tx)
                 .await?;
         }
+    }
+    Ok(())
+}
+
+/// TeslaMate's `apply_geofence` for one circle: every drive start/end and charge whose position is
+/// inside it gets the nearest geofence containing that position, or `NULL`. Used after a geofence
+/// appeared, moved, was resized or deleted (TeslaMateApi mirror sync and synced writes). Costs
+/// are never touched.
+pub(crate) async fn recompute_circle(tx: &mut PgConnection, latitude: f64, longitude: f64, radius: f64) -> Result<(), sqlx::Error> {
+    for (table, gcol, pcol) in TARGETS {
+        let sql = format!(
+            "UPDATE {table} m SET {gcol} = ( \
+                SELECT g.id FROM geofences g WHERE {inside_g} \
+                ORDER BY earth_distance(ll_to_earth(g.latitude, g.longitude), ll_to_earth(p.latitude, p.longitude)) \
+                LIMIT 1) \
+             FROM positions p WHERE m.{pcol} = p.id AND {inside_c}",
+            inside_g = inside("g.latitude", "g.longitude", "g.radius", "p"),
+            inside_c = inside("$1::float8", "$2::float8", "$3::float8", "p"),
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql)).bind(latitude).bind(longitude).bind(radius.round()).execute(&mut *tx).await?;
     }
     Ok(())
 }

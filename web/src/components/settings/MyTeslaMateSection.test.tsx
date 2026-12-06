@@ -16,7 +16,7 @@ const mirror = (over: Partial<MirrorStatus> = {}): MirrorStatus => ({
   source: 'teslamateapi', host: 'demo.api.myteslamate.com', auth: 'basic', token_last4: 'x7Qe', reachable: true, blocked_reason: null, syncing: false,
   last_sync_at: '2026-11-30T12:00:00Z', last_success_at: '2026-11-30T12:00:00Z', last_error: null, live_polled_at: null,
   counts: { cars: 1, drives: 3000, drives_with_path: 1234, charges: 820, charges_with_curve: 310, updates: 14 },
-  backfill_complete: false, config_source: 'settings', provider: 'myteslamate', user: 'demo',
+  backfill_complete: false, config_source: 'settings', provider: 'myteslamate', user: 'demo', geofences: 'aperture_only',
   ...over,
 })
 

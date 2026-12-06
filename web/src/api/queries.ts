@@ -4,7 +4,7 @@ import { providerOf } from '@/lib/mirror'
 import { api, type RangeQuery } from './client'
 import type {
   AppSettings, Bucket, CarCommandName, DataSource, MirrorConfigInput, MirrorProvider, MirrorStatus, CommandParams, DcfcSettingsInput, DeparturePlanInput, FuelInput, GeofenceInput, SmartChargePatch, HeatMetric, InsightSettings,
-  NetworkKey, NotificationSettingsInput, SecurityPatch, TeslaFleetSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings, ParkingSettings, RangeRequestQuery,
+  GeofenceSync, NetworkKey, NotificationSettingsInput, SecurityPatch, TeslaFleetSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings, ParkingSettings, RangeRequestQuery,
 } from './types'
 import type { AiProposal, AiSettingsInput } from './types'
 
@@ -177,6 +177,16 @@ export function useSaveGeofence() {
     },
   })
 }
+export function useCopyGeofenceToTeslaMate() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => api.copyGeofenceToTeslaMate(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.geofences })
+      qc.invalidateQueries({ queryKey: ['car'] })
+    },
+  })
+}
 export function useDeleteGeofence() {
   const qc = useQueryClient()
   return useMutation({
@@ -284,6 +294,14 @@ export const useMirrorStatus = (enabled = true) =>
       return d.syncing ? 3_000 : d.backfill_complete ? 60_000 : 15_000
     },
   })
+/** `MirrorStatus.geofences`: null in TeslaMate mode, undefined while loading. */
+export function useGeofenceSync(): GeofenceSync | null | undefined {
+  const source = useDataSource()
+  const m = useMirrorStatus(source === 'teslamateapi').data
+  if (source === undefined) return undefined
+  if (source !== 'teslamateapi') return null
+  return m ? (m.geofences ?? 'aperture_only') : undefined
+}
 /** The mirror's provider ("myteslamate" | "teslamateapi"), null in TeslaMate mode, undefined while loading. */
 export function useMirrorProvider(): MirrorProvider | null | undefined {
   const source = useDataSource()

@@ -52,6 +52,7 @@ pub async fn prepare_database(pool: &PgPool, tmapi_host: &str) -> anyhow::Result
         false
     };
     if meta_row {
+        super::geofences::ensure_schema(&mut tx).await?;
         tx.commit().await?;
         return Ok(Prepared::Existing);
     }
@@ -65,6 +66,7 @@ pub async fn prepare_database(pool: &PgPool, tmapi_host: &str) -> anyhow::Result
     }
     sqlx::raw_sql(sqlx::AssertSqlSafe(SCHEMA_SQL)).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO aperture.mirror_meta (id, tmapi_host) VALUES (1, $1)").bind(tmapi_host).execute(&mut *tx).await?;
+    super::geofences::ensure_schema(&mut tx).await?;
     tx.commit().await?;
     Ok(Prepared::Created)
 }
@@ -112,6 +114,8 @@ pub async fn switch_host(pool: &PgPool, tmapi_host: &str, reset: bool) -> Result
         )))
         .execute(&mut *tx)
         .await?;
+        // Another instance: its geofences are not this one's (they stay, as Aperture-only).
+        super::geofences::forget_instance(&mut tx).await?;
     }
     sqlx::query("UPDATE aperture.mirror_meta SET tmapi_host = $1 WHERE id = 1").bind(tmapi_host).execute(&mut *tx).await?;
     tx.commit().await

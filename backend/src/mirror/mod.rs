@@ -15,6 +15,7 @@
 
 pub mod client;
 pub mod convert;
+pub mod geofences;
 pub mod live;
 pub mod setup;
 pub mod store;
@@ -113,6 +114,8 @@ pub struct MirrorStatus {
     pub provider: Option<MirrorProvider>,
     /// Basic-auth user name (not a secret); `null` for bearer.
     pub user: Option<String>,
+    /// How geofences relate to TeslaMate; `null` in `teslamate` mode.
+    pub geofences: Option<geofences::GeofenceSync>,
 }
 
 #[derive(Debug, Default)]
@@ -285,6 +288,11 @@ pub async fn run_locked(st: &AppState, _guard: OwnedMutexGuard<()>) -> Result<sy
         Ok(c) => sync::run(&c, pool).await,
         Err(e) => Err(e),
     };
+    if let Ok(sum) = &res
+        && !sum.renumbered_geofences.is_empty()
+    {
+        crate::geofence_backend::refresh_parking_cache(st).await;
+    }
     let mut s = m.state.lock().unwrap_or_else(|e| e.into_inner());
     match &res {
         Ok(sum) => {
@@ -297,6 +305,7 @@ pub async fn run_locked(st: &AppState, _guard: OwnedMutexGuard<()>) -> Result<sy
                 updates = sum.updates,
                 details = sum.details,
                 detail_errors = sum.detail_errors,
+                geofences = sum.geofences,
                 "TeslaMateApi mirror sync done"
             );
         }
@@ -343,6 +352,10 @@ pub async fn status(st: &AppState) -> MirrorStatus {
         }),
         _ => Default::default(),
     };
+    let geofences = match (st.db(), active.is_some()) {
+        (Some(p), true) => Some(geofences::capability(p).await.mode()),
+        _ => None,
+    };
     let blocked_reason = m.blocked_reason();
     let s = m.state.lock().unwrap_or_else(|e| e.into_inner());
     let cfg = active.as_ref().map(|a| &a.cfg);
@@ -366,6 +379,7 @@ pub async fn status(st: &AppState) -> MirrorStatus {
         config_source: active.as_ref().map(|a| a.source),
         provider: cfg.map(|c| MirrorProvider::of(c)),
         user: cfg.and_then(|c| c.user.clone()),
+        geofences,
     }
 }
 

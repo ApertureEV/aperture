@@ -25,6 +25,7 @@ pub mod error;
 pub mod fleet;
 pub mod fuel;
 pub mod geo;
+pub mod geofence_backend;
 pub mod hardening;
 pub mod heatmap;
 pub mod insights;

@@ -58,7 +58,17 @@ export interface MirrorStatus {
   provider: MirrorProvider | null
   /** Basic-auth user name (not a secret); null for bearer */
   user: string | null
+  /** how geofences relate to the user's TeslaMate; null in "teslamate" mode */
+  geofences: GeofenceSync | null
 }
+
+/**
+ * docs/API.md `GeofenceSync`: "aperture_only" (the TeslaMateApi has no geofence endpoints), "synced" (mirrored, edits
+ * go to TeslaMate first), "synced_read_only" (mirrored, but the TeslaMateApi refuses writes: ENABLE_GEOFENCE_WRITES).
+ */
+export type GeofenceSync = 'aperture_only' | 'synced' | 'synced_read_only'
+/** docs/API.md `GeofenceOrigin`: TeslaMate's geofence, or one that exists in Aperture only. */
+export type GeofenceOrigin = 'teslamate' | 'aperture'
 
 /** docs/API.md `MirrorProvider`: MyTeslaMate's hosted "TeslaMate API" add-on, or a self-hosted TeslaMateApi. */
 export type MirrorProvider = 'myteslamate' | 'teslamateapi'
@@ -610,6 +620,7 @@ export interface Geofence {
   stats: { charges: number; drives_start: number; drives_end: number }
   /** time-of-use schedule, if one was ever saved */
   tariff: GeofenceTariff | null
+  origin: GeofenceOrigin
 }
 export type GeofenceInput = Schemas['GeofenceInput']
 export type GeofenceImpact = Schemas['GeofenceImpact']
