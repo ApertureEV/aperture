@@ -149,8 +149,10 @@ internal network, or from a signed-in user who shouldn't change things.*
 
 ### 7. Ultra Secure Mode
 
-`APERTURE_ULTRA_SECURE=on` (or the switch in Settings → Privacy & Security) is the answer for "I don't want this
-box to talk to anything":
+`APERTURE_ULTRA_SECURE=on` is the answer for "I don't want this box to talk to anything" (`APERTURE_INTERNET_ACCESS=off`
+for the internet half only). Since #54 the Privacy & Security switches and every API key come from the environment:
+a stolen session or an XSS can't loosen them, swap a key or read part of one, because no API writes them
+(`APERTURE_ALLOW_UI_SECRETS=true` opts back into editing them in Settings):
 
 - every external purpose is blocked inside Aperture (DCFC, AI providers, NHTSA, EIA, ECB, Fleet); only Cloudflare
   Access signing keys stay allowed in `cloudflare_access` mode, or nobody could sign in;
@@ -165,7 +167,8 @@ a compromised container still meets the proxy; in the basic install it doesn't.
 
 Details and operator steps: [`docs/SECRETS.md`](SECRETS.md).
 
-- **At rest:** keys saved in Settings live in `state/secrets.age`, age-encrypted to a master key that is mounted as a
+- **At rest:** keys saved in Settings (earlier versions, or with `APERTURE_ALLOW_UI_SECRETS=true`) and the rotated
+  Tesla refresh token live in `state/secrets.age`, age-encrypted to a master key that is mounted as a
   Docker secret (`secrets/master.key` → `/run/secrets/aperture_master_key`), never in the state volume, the DB or the
   logs. Ion conversations and raw Tesla charging JSON are encrypted per value in the DB (XChaCha20-Poly1305, key
   derived from the master key). Without a master key nothing secret is written: Settings refuses to save keys, Ion
