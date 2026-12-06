@@ -18,6 +18,7 @@ import { rangeHandlers } from './range'
 import { fleetHandlers, mockEgress } from './fleet'
 import { MOCK_TMAPI_HOST, mirrorHandlers, mockSource } from './mirror'
 import { mockCopyToTeslaMate, noteCreated, refuseTeslaMateWrite, withOrigin } from './geofenceSync'
+import { connectivityHandlers } from './connectivity'
 import {
   car, cars, carById, chargesOf, drivesOf, liveStateOf, odometerOf, charges, chargeDetail, chargeSamples, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, DS, ensureReplay, geofences, allocGeofenceId,
   haversineKm, liveStateAt, mockPhase, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
@@ -898,5 +899,6 @@ export const handlers = [
   ...rangeHandlers,
   ...fleetHandlers,
   ...mirrorHandlers,
+  ...connectivityHandlers,
   ...aiHandlers,
 ]
