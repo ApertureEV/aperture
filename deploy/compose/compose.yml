@@ -212,8 +212,8 @@ networks:
     internal: true             # no gateway, no NAT, no external DNS: no internet from here
     ipam:
       config:
-        # Fixed so each access connector has a fixed address Aperture trusts (.10 tailscale,
-        # .11 newt). If it collides on your host, change it and those addresses together.
-        - subnet: 172.31.251.0/24
+        # Fixed so each access connector has a fixed address Aperture trusts (APERTURE_TS_IP,
+        # APERTURE_NEWT_IP). If it collides on your host, set APERTURE_SUBNET and those IPs in .env.
+        - subnet: ${APERTURE_SUBNET:-172.31.251.0/24}
   aperture_egress:
     name: aperture_egress

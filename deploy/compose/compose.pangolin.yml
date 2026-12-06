@@ -24,12 +24,12 @@ services:
     networks:
       aperture_newt: {}                            # its own route to your Pangolin server
       aperture_internal:
-        ipv4_address: 172.31.251.11                # the only peer Aperture trusts
+        ipv4_address: ${APERTURE_NEWT_IP:-172.31.251.11}   # the only peer Aperture trusts
 
   aperture:
     environment:
       APERTURE_AUTH: pangolin
-      APERTURE_TRUSTED_PROXIES: 172.31.251.11/32   # socket peer must be newt
+      APERTURE_TRUSTED_PROXIES: ${APERTURE_NEWT_IP:-172.31.251.11}/32   # socket peer must be newt
       APERTURE_PROXY_SECRET: ${APERTURE_PROXY_SECRET:?set APERTURE_PROXY_SECRET in .env}
       APERTURE_LOGOUT_URL: ${APERTURE_LOGOUT_URL:-}
 
