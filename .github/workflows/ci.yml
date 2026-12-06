@@ -165,7 +165,9 @@ jobs:
           format: openapi
           rules_file_name: .zap/rules.tsv
           # -I: warnings are reported, only FAIL rules (high risk) fail the job.
-          cmd_options: -I
+          # One active-scan thread: the scan writes real data, and parallel probes changing shared
+          # lists made the response-diff SQLi rules (40018/40019) report false positives.
+          cmd_options: -I -z "-config scanner.threadPerHost=1"
           fail_action: true
           allow_issue_writing: false
           artifact_name: zap-api-scan
