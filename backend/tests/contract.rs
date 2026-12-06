@@ -255,6 +255,28 @@ async fn strict_input_validation() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
 
+/// Names people type (geofence, MCP client) reject `<` and `>`: 400 invalid_request naming the
+/// field, never echoing the value, before anything is stored (docs/API.md "Implementation notes").
+#[tokio::test]
+async fn names_reject_angle_brackets() {
+    let app = app(&[]);
+    let geofence = |name: &str| json!({"name": name, "latitude": 37.77, "longitude": -122.42, "radius": 50, "billing_type": "per_kwh", "cost_per_unit": null, "session_fee": null}).to_string();
+    for name in ["<script>alert(1);</script>", "Home >", "a<b"] {
+        for (m, uri, body) in [
+            (Method::POST, "/api/v1/geofences", geofence(name)),
+            (Method::PUT, "/api/v1/geofences/1", geofence(name)),
+            (Method::POST, "/api/v1/geofences/impact", geofence(name)),
+            (Method::POST, "/api/v1/ai/mcp/clients", json!({"name": name}).to_string()),
+        ] {
+            let (s, v) = send(&app, req(&m, uri, true, Some(&body))).await;
+            assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_request")), "{m} {uri} {name}: {v}");
+            let msg = v["error"]["message"].as_str().unwrap();
+            assert!(msg.contains("name") && msg.contains("must not contain < or >"), "{msg}");
+            assert!(!msg.contains("script") && !msg.contains("Home"), "never echoes the value: {msg}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn content_type_and_body_limit() {
     let app = app(&[]);

@@ -388,7 +388,7 @@ interface Geofence {
 // "aperture": exists in Aperture only (every geofence of an "aperture_only" mirror; in a synced mirror, the ones made
 // before sync was possible or while writes were off). Only "aperture" ones can be copied to TeslaMate.
 type GeofenceOrigin = "teslamate" | "aperture";
-interface GeofenceInput { name: string; latitude: number; longitude: number; radius: number; billing_type: "per_kwh" | "per_minute"; cost_per_unit: number | null; session_fee: number | null }
+interface GeofenceInput { name: string /* 1..255, no control characters, no "<" or ">" (400 invalid_request) */; latitude: number; longitude: number; radius: number; billing_type: "per_kwh" | "per_minute"; cost_per_unit: number | null; session_fee: number | null }
 interface GeofenceImpact { // preview of what saving would change
   charges_matched: number; drives_start_matched: number; drives_end_matched: number;
   overlaps: { id: number; name: string }[];
@@ -1111,7 +1111,7 @@ interface CommandLogEntry {
 | POST | `/api/v1/ai/proposals/:id/undo` | `AiProposal` | applied → undone; 409 `not_undoable` / `proposal_stale` |
 | GET | `/api/v1/ai/audit` | `AiAuditEntry[]` | newest first, ≤ 200 |
 | GET | `/api/v1/ai/mcp/clients` | `McpClient[]` | |
-| POST | `/api/v1/ai/mcp/clients` | 201 `McpClientCreated` | body `{name: string (1..60)}`; the token is never shown again |
+| POST | `/api/v1/ai/mcp/clients` | 201 `McpClientCreated` | body `{name: string (1..60, no control characters, no "<" or ">": 400 invalid_request)}`; the token is never shown again |
 | DELETE | `/api/v1/ai/mcp/clients/:id` | 204 | revokes (row kept for the audit trail) |
 | POST / GET / DELETE | `/mcp` | MCP Streamable HTTP | see "MCP server" below; 404 `mcp_disabled` unless enabled |
 | GET | `/api/v1/geofences` | `Geofence[]` | |
@@ -1175,6 +1175,9 @@ interface CommandLogEntry {
 
 ## Implementation notes (backend, binding)
 - `POST /geofences` returns **201**.
+- Names people type (geofence names, MCP client names) reject `<` and `>` with 400 `invalid_request` ("must not contain < or >"),
+  in the API and in Ion's geofence proposals. Defence in depth: responses are JSON and the UI renders text, so nothing
+  is ever interpreted as markup; this also keeps stored-XSS probes (ZAP 40014) from being stored at all.
 - Geofence PUT/DELETE: rows that leave a fence are moved to the nearest *other* containing geofence, else set to NULL (TeslaMate's own behaviour).
 - Geofence writes in a synced mirror (`MirrorStatus.geofences` `synced` / `synced_read_only`; see "Data source:
   MyTeslaMate" → Geofences) cover `POST`/`PUT`/`DELETE /geofences`, `PUT`/`DELETE /geofences/:id/tariff` and Ion's
