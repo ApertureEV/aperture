@@ -166,8 +166,9 @@ async fn app(pool: &PgPool, state_dir: &Path, base: &str, env: &[(&str, &str)]) 
     m.insert("APERTURE_STATE_DIR".into(), state_dir.display().to_string());
     let _key = common::with_master_key(&mut m, state_dir);
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
-    let kv = KvStore::init(Some(pool.clone()), false).await;
-    build_router(AppState::new(cfg, Some(pool.clone()), Arc::new(LiveHub::new()), kv).with_dcfc_base_url(base))
+    let own = common::app_db(pool).await;
+    let kv = KvStore::init(Some(own.clone()), false).await;
+    build_router(AppState::with_app_db(cfg, Some(pool.clone()), Some(own), Arc::new(LiveHub::new()), kv).with_dcfc_base_url(base))
 }
 
 async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value, String) {
@@ -188,6 +189,7 @@ async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (
 }
 
 async fn reset(pool: &PgPool) {
+    let own = common::app_db(pool).await;
     for q in [
         "DELETE FROM aperture.price_suggestions",
         "DELETE FROM aperture.dcfc_attempts",
@@ -197,7 +199,7 @@ async fn reset(pool: &PgPool) {
         "DELETE FROM aperture.settings WHERE key IN ('dcfc', 'currency', 'insights')",
         "DELETE FROM aperture.fx_rates",
     ] {
-        let _ = sqlx::query(q).execute(pool).await;
+        let _ = sqlx::query(q).execute(own.pg()).await;
     }
     sqlx::query("UPDATE charging_processes SET cost = NULL WHERE id = $1").bind(CHARGE as i32).execute(pool).await.unwrap();
 }
@@ -241,6 +243,7 @@ fn write_key(dir: &Path, key: &str) {
 #[tokio::test]
 async fn key_handling() {
     let Some(pool) = pool().await else { return eprintln!("TEST_DATABASE_URL not set; skipping") };
+    let own = common::app_db(&pool).await;
     let _g = LOCK.lock().await;
     reset(&pool).await;
     let (base, _m) = start_mock().await;
@@ -286,7 +289,7 @@ async fn key_handling() {
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
     }
     // not stored in the database
-    let in_db: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.settings WHERE value::text LIKE '%dcfc_test%'").fetch_one(&pool).await.unwrap();
+    let in_db: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.settings WHERE value::text LIKE '%dcfc_test%'").fetch_one(own.pg()).await.unwrap();
     assert_eq!(in_db, 0);
 
     // a fresh app loads it at startup
@@ -348,6 +351,7 @@ async fn key_handling() {
 #[tokio::test]
 async fn suggest_accept_reject_undo() {
     let Some(pool) = pool().await else { return };
+    let own = common::app_db(&pool).await;
     let _g = LOCK.lock().await;
     reset(&pool).await;
     let (base, m) = start_mock().await;
@@ -425,7 +429,7 @@ async fn suggest_accept_reject_undo() {
     assert_eq!(cost_of(&pool).await, Some(12.5));
 
     // accept refuses to overwrite an existing cost
-    sqlx::query("UPDATE aperture.price_suggestions SET status = 'pending'").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE aperture.price_suggestions SET status = 'pending'").execute(own.pg()).await.unwrap();
     let (s, v, _) = call(&a, Method::POST, &format!("/api/v1/charges/{CHARGE}/price-suggestion/accept"), None).await;
     assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("cost_already_set")));
     assert_eq!(cost_of(&pool).await, Some(12.5));
@@ -436,6 +440,7 @@ async fn suggest_accept_reject_undo() {
 #[tokio::test]
 async fn auto_mode_and_errors() {
     let Some(pool) = pool().await else { return };
+    let own = common::app_db(&pool).await;
     let _g = LOCK.lock().await;
     reset(&pool).await;
     let (base, m) = start_mock().await;
@@ -448,7 +453,7 @@ async fn auto_mode_and_errors() {
     assert!(st["last_error"].as_str().unwrap().contains("rejected the API key"), "{st}");
     assert!(!st.to_string().contains(WRONG_KEY));
     assert_eq!(st["pending"], 0);
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.dcfc_attempts").fetch_one(&pool).await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.dcfc_attempts").fetch_one(own.pg()).await.unwrap();
     assert_eq!(n, 0, "auth errors are not counted as attempts");
 
     // auto mode (USD): the cost is written, marked auto, and can be undone
@@ -468,8 +473,8 @@ async fn auto_mode_and_errors() {
     assert!(m.detail_calls.load(Ordering::SeqCst) >= 1);
 
     // non-USD currency: auto falls back to suggest
-    sqlx::query("DELETE FROM aperture.price_suggestions").execute(&pool).await.unwrap();
-    sqlx::query("DELETE FROM aperture.dcfc_attempts").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM aperture.price_suggestions").execute(own.pg()).await.unwrap();
+    sqlx::query("DELETE FROM aperture.dcfc_attempts").execute(own.pg()).await.unwrap();
     call(&a, Method::PUT, "/api/v1/settings", Some(json!({"currency": "EUR"}))).await;
     let st = sync_and_wait(&a).await;
     assert_eq!((st["last_result"]["suggested"].as_u64(), st["last_result"]["auto_applied"].as_u64()), (Some(1), Some(0)), "{st}");
@@ -479,21 +484,21 @@ async fn auto_mode_and_errors() {
     assert_eq!((d["auto_available"].as_bool(), d["effective_mode"].as_str()), (Some(false), Some("suggest")));
 
     // non-USD currency with ECB conversion on: auto applies the cost converted at the session day's rate
-    aperture::fuel::store::ensure_schema(&pool).await.unwrap();
+    aperture::fuel::store::ensure_schema(&own).await.unwrap();
     sqlx::query(
         "INSERT INTO aperture.fx_rates (day, currency, per_eur) \
          SELECT d::date, 'USD', 1.25 FROM generate_series('2020-01-01'::date, '2027-12-31'::date, '1 day') d \
          ON CONFLICT DO NOTHING",
     )
-    .execute(&pool)
+    .execute(own.pg())
     .await
     .unwrap();
     let (s, v, _) = call(&a, Method::PUT, "/api/v1/insights/settings", Some(json!({"ecb_enabled": true}))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let (_, d, _) = call(&a, Method::GET, "/api/v1/integrations/dcfc", None).await;
     assert_eq!((d["auto_available"].as_bool(), d["effective_mode"].as_str(), d["fx_enabled"].as_bool()), (Some(true), Some("auto"), Some(true)));
-    sqlx::query("DELETE FROM aperture.price_suggestions").execute(&pool).await.unwrap();
-    sqlx::query("DELETE FROM aperture.dcfc_attempts").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM aperture.price_suggestions").execute(own.pg()).await.unwrap();
+    sqlx::query("DELETE FROM aperture.dcfc_attempts").execute(own.pg()).await.unwrap();
     let st = sync_and_wait(&a).await;
     assert_eq!(st["last_result"]["auto_applied"], 1, "{st}");
     let eur = ((expected * 0.8) * 100.0).round() / 100.0;

@@ -39,6 +39,8 @@ type ISO = string;
 
 interface Health {
   status: "ok" | "degraded"; db: boolean; mqtt: boolean; teslamate_schema_version: string | null; version: string;
+  teslamate_schema: SchemaStatus /* details (authenticated): Settings.teslamate_schema */;
+  source: DataSource /* where TeslaMate data comes from; see "Data source: MyTeslaMate (TeslaMateApi mirror)" */;
   egress: EgressStatus;
   car_control: CarControlStatus; car_control_reason: CarControlReason | null /* null when enabled */;
 }
@@ -71,13 +73,72 @@ interface Settings {
   car_control: CarControlStatus; car_control_reason: CarControlReason | null;
   car_commands: CarCommandName[] /* allowlisted commands; [] when disabled */;
   view_only: boolean /* View-only mode is on (Settings or APERTURE_VIEW_ONLY): the UI shows no edit controls */;
+  teslamate_schema: SchemaReport;
+}
+type DataSource = "teslamate" /* TeslaMate's Postgres + MQTT (default) */ | "teslamateapi" /* mirror of a TeslaMateApi, e.g. MyTeslaMate */;
+// GET /api/v1/mirror (authenticated). Present in both modes; in "teslamate" mode only `source` is meaningful.
+interface MirrorStatus {
+  source: DataSource;
+  host: string | null            /* TeslaMateApi host, e.g. "demo.api.myteslamate.com"; never the token */;
+  auth: "basic" | "bearer" | null;
+  token_last4: string | null;
+  reachable: boolean | null      /* result of the last request; null before the first */;
+  blocked_reason: string | null  /* e.g. Ultra Secure Mode blocks an external host */;
+  syncing: boolean;
+  last_sync_at: string | null; last_success_at: string | null; last_error: string | null;
+  live_polled_at: string | null  /* last successful /status poll */;
+  counts: { cars: number; drives: number; drives_with_path: number; charges: number; charges_with_curve: number; updates: number };
+  backfill_complete: boolean     /* every finished drive/charge has its detail */;
+  config_source: "env" | "file" | "settings" | null /* where the mirror config came from: APERTURE_TMAPI_* env (token
+                                    from env / _FILE), or saved in the UI (aperture.settings + secrets.age); null = none */;
+  provider: MirrorProvider | null /* "myteslamate" for a *.api.myteslamate.com host, else "teslamateapi"; null = none */;
+  user: string | null            /* Basic-auth user name (not a secret); null for bearer */;
+}
+type MirrorProvider = "myteslamate" /* MyTeslaMate's hosted "TeslaMate API" add-on */ | "teslamateapi" /* self-hosted TeslaMateApi */;
+// GET /api/v1/setup (authenticated): what the first-run onboarding needs.
+//   "teslamate": TeslaMate's database (DATABASE_*) is configured (self-hosted TeslaMate; not switchable from the UI);
+//   "myteslamate" / "teslamateapi": the mirror is configured (env or UI), by MirrorProvider;
+//   "unconfigured": neither: the UI shows the onboarding instead of empty screens.
+type SetupState = "unconfigured" | "teslamate" | "myteslamate" | "teslamateapi";
+interface SetupStatus {
+  state: SetupState;
+  can_configure_mirror: boolean /* PUT /mirror/config can work: no DATABASE_*, Aperture's own database (APERTURE_DB_*)
+                                   is configured, and the mirror is not set via APERTURE_TMAPI_* env */;
+  encryption: boolean /* master key loaded: the password/token can be saved (else 409 encryption_key_missing) */;
+  view_only: boolean /* View-only mode: nothing can be saved */;
+}
+// POST /api/v1/mirror/test and PUT /api/v1/mirror/config body.
+interface MirrorConfigInput {
+  url: string /* ≤ 255; https://<instance>.api.myteslamate.com, or http(s):// on the private network; no path/query/credentials */;
+  auth: "basic" | "bearer";
+  user?: string | null /* ≤ 128, no ":"; basic: default = the instance name of a *.api.myteslamate.com host */;
+  token: string /* 8..512, no spaces: the password (basic) or API token (bearer); write-only, never returned */;
+  reset?: boolean /* PUT only: switching to another instance clears the mirrored TeslaMate tables first */;
+}
+interface MirrorTestResult {
+  ok: boolean;
+  provider: MirrorProvider;
+  cars: { id: number; name: string | null }[] /* from /api/v1/cars; [] when !ok */;
+  units: { length: "km" | "mi"; temperature: "C" | "F" } | null /* TeslaMate's display units (/globalsettings) */;
+  error: string | null /* safe, user-facing; never contains the token or the URL path */;
+  error_code: "blocked" | "unauthorized" | "addon_off" | "unreachable" | "upstream" | null;
+}
+// TeslaMate schema check (see "TeslaMate schema check" below). "degraded" is not used: any problem is "mismatch".
+type SchemaStatus = "ok" | "mismatch" | "unchecked" /* no database yet */;
+type SchemaFeature = "core" | "dashboard" | "drives" | "charges" | "costs" | "geofences" | "map" | "insights";
+interface SchemaReport {
+  status: SchemaStatus; checked_at: string | null /* RFC 3339 */; teslamate_schema_version: string | null;
+  problems: { kind: "table" | "column" | "enum_value" | "extension" | "privilege";
+              object: string /* "positions.elevation", "billing_type.per_minute", "earthdistance", "UPDATE drives" */;
+              features: SchemaFeature[] }[];
+  affected: SchemaFeature[] /* sorted union of problems[].features */;
 }
 interface AppSettings { currency: string /* ISO 4217, default "USD" */; heatmap_default_resolution: number /* 6..11, default 9 */; theme: "system" | "dark" | "light" /* default "light" */ }
 
 interface Car {
   id: number; name: string | null; model: string | null; trim_badging: string | null;
   vin: string | null /* MASKED: "***********" + the last 6 characters; the full VIN is never returned */;
-  efficiency: number | null /* kWh/km from cars.efficiency */;
+  efficiency: number | null /* kWh per rated km: cars.efficiency, else the median of this car's charges (kWh added / rated km gained), else the spec's rated Wh/km ÷ 1000 */;
   exterior_color: string | null; wheel_type: string | null;
   free_supercharging: boolean;
   battery_capacity_kwh: number | null; // estimate: from recent charges, (energy_added / ΔSoC%) × 100, median of last 20 with ΔSoC ≥ 20; else null
@@ -194,7 +255,7 @@ interface DriveSummary {
   distance_km: number | null; speed_max: number | null; power_max: number | null; power_min: number | null;
   start_battery_level: number | null; end_battery_level: number | null;
   start_range_km: number | null; end_range_km: number | null /* preferred_range */;
-  energy_kwh: number | null /* (start_range - end_range) × car.efficiency */;
+  energy_kwh: number | null /* (start_range - end_range) × Car.efficiency (with its fallbacks) */;
   efficiency_wh_km: number | null; outside_temp_avg: number | null; inside_temp_avg: number | null;
   ascent: number | null; descent: number | null;
 }
@@ -213,6 +274,7 @@ interface ChargeSummary {
   cost_source: CostSource | null /* null when cost is null */;
   price_suggestion: PriceSuggestionBrief | null /* DCFC Tracker suggestion, any status */;
   tesla_bill: TeslaBillBrief | null /* the Tesla-billed session matched to this charge (Tesla Fleet connection), any status */;
+  network: NetworkRef | null /* charging network, see "Charging networks"; null only when kind is null and nothing identifies it */;
 }
 // "teslamate": stored by TeslaMate (incl. free Supercharging) or imported; "geofence": the session's geofence has a tariff;
 // "manual": edited via PATCH /charges/:id; "dcfc": applied from a DCFC Tracker suggestion (accepted or auto);
@@ -242,6 +304,67 @@ interface ChargeStats {
   by_location: { geofence_id: number | null; name: string /* geofence name or address */; sessions: number; energy_added_kwh: number; cost: number | null; cost_per_kwh: number | null }[]; // top 15 by energy
   soc_start_histogram: { soc: number /* 10% steps */; count: number }[];
   soc_end_histogram: { soc: number; count: number }[];
+}
+
+// ---- Charging networks: every session grouped by the network it charged on (Tesla Supercharger, EVgo, …).
+// Classification of one session, first match wins (backend/src/networks):
+//   1. tesla_bill present                                                  → "tesla"           source "tesla_bill"
+//   2. kind "dc" and (fast_charger_brand = "Tesla" (any case) or fast_charger_type starts with "Tesla") → "tesla"  "teslamate"
+//   3. price_suggestion present (any status) with a network                → known key, else slug  "dcfc"
+//   4. a known network's pattern in the geofence name, else the DCFC station name, else (DC only) TeslaMate's
+//      fast_charger_brand (never the street address;
+//      "tesla"/"supercharger" count only for DC sessions)                  → known key       "name"
+//   5. kind "dc" → "other_dc"; kind "ac" and the geofence name contains the word "home" → "home"; other AC → "other_ac"  "kind"
+// Known keys and names (patterns are case-insensitive substrings of the same words; "bp pulse"/"bppulse", "flying j"/"pilot"):
+//   tesla "Tesla Supercharger" · evgo "EVgo" · electrify_america "Electrify America" · rivian "Rivian Adventure Network" ·
+//   chargepoint "ChargePoint" · blink "Blink" · ionna "IONNA" · mercedes "Mercedes-Benz HPC" · bp_pulse "bp pulse" ·
+//   shell_recharge "Shell Recharge" · evcs "EVCS" · francis "Francis Energy" · walmart "Walmart" · pilot_flying_j "Pilot Flying J" ·
+//   circle_k "Circle K" · other_dc "Other DC fast charging" · home "Home" · other_ac "Other AC (Level 2)".
+// An unrecognised DCFC Tracker network gets key = slug (lowercase ASCII letters/digits, runs of anything else → "_", ≤ 40
+// chars) and its own name.
+type NetworkKey = string /* a known key above, or a slug: ^[a-z0-9_]{1,40}$ */;
+type NetworkSource = "tesla_bill" | "teslamate" | "dcfc" | "name" | "kind";
+interface NetworkRef { key: NetworkKey; name: string; source: NetworkSource }
+
+interface StationStats {
+  name: string /* DCFC station name, else the Tesla bill's site name, else geofence name, else address, else "Unknown" */;
+  geofence_id: number | null; latitude: number | null; longitude: number | null /* of the most recent session */;
+  sessions: number; energy_added_kwh: number; cost: number | null; cost_per_kwh: number | null /* priced sessions only */;
+  duration_min: number; avg_power_kw: number | null /* Σ added / Σ hours */; power_max_kw: number | null; last_date: ISO;
+}
+interface NetworkStats {
+  key: NetworkKey; name: string; kind: "ac" | "dc" /* the kind of most of its sessions; ties → dc */;
+  sessions: number; priced_sessions: number /* cost known */; free_sessions: number /* cost = 0 */;
+  energy_added_kwh: number; energy_used_kwh: number;
+  cost: number | null /* Σ known costs */; cost_per_kwh: number | null /* Σ cost / Σ added over priced sessions */;
+  cost_per_session: number | null /* Σ cost / priced_sessions */;
+  duration_min: number; avg_duration_min: number | null; avg_energy_kwh: number | null;
+  avg_power_kw: number | null /* Σ added / Σ hours (sessions with duration > 0) */; power_max_kw: number | null /* max of sessions */;
+  avg_soc_start: number | null; avg_soc_end: number | null;
+  share_cost: number | null /* 0..1 of the window's Σ cost */; share_energy: number /* 0..1 of the window's Σ added */;
+  first_date: ISO; last_date: ISO;
+  stations: StationStats[] /* ≤ 20, most sessions first, then energy */;
+}
+interface ChargingNetworks {
+  totals: { sessions: number; energy_added_kwh: number; cost: number | null; duration_min: number; networks: number }
+    /* every session of the window, also those with network null; shares are of these totals */;
+  networks: NetworkStats[] /* most cost first (null = 0), then energy, then name */;
+  buckets: { start: ISO; networks: { key: NetworkKey; sessions: number; energy_added_kwh: number; cost: number | null }[] }[]
+    /* chronological; only buckets with sessions; per bucket only networks with sessions */;
+}
+// Charging curve of one network: power against state of charge, per session and typical, plus a monthly trend.
+// Sample bins: floor(battery_level / 2) × 2 (2 % SoC steps); a session's bin value is the mean charger_power of its samples
+// with charger_power > 0 in that bin.
+interface NetworkCurveSession {
+  charge_id: number; start_date: ISO; station: string /* as StationStats.name */;
+  soc_start: number | null; soc_end: number | null; power_max_kw: number | null; energy_added_kwh: number | null;
+  outside_temp_avg: number | null; points: [number, number][] /* [soc bin, kW], ascending soc */;
+}
+interface NetworkCurve {
+  key: NetworkKey; name: string;
+  typical: { soc: number; power_kw: number /* median of the sessions' bin values */; sessions: number }[] /* bins with ≥ 1 session */;
+  sessions: NetworkCurveSession[] /* newest first, ≤ 40 */;
+  trend: { start: ISO /* month (UTC) */; sessions: number; avg_power_kw: number | null; power_max_kw: number | null; cost_per_kwh: number | null }[];
 }
 
 interface Geofence {
@@ -947,8 +1070,10 @@ interface CommandLogEntry {
 | GET | `/api/v1/cars/:id/drives` | `Page<DriveSummary>` | `from,to,limit,cursor,geofence_id` newest first |
 | GET | `/api/v1/cars/:id/drives/stats` | `DriveStats` | `from,to,bucket` (default `month`) |
 | GET | `/api/v1/drives/:id` | `DriveDetail` | |
-| GET | `/api/v1/cars/:id/charges` | `Page<ChargeSummary>` | `from,to,limit,cursor,geofence_id,kind` |
+| GET | `/api/v1/cars/:id/charges` | `Page<ChargeSummary>` | `from,to,limit,cursor,geofence_id,kind,network` (`network` = a `NetworkKey`; filtered after classification, same cursor semantics) |
 | GET | `/api/v1/cars/:id/charges/stats` | `ChargeStats` | `from,to,bucket` |
+| GET | `/api/v1/cars/:id/charges/networks` | `ChargingNetworks` | `from,to,bucket` (default `month`); sessions starting in the window, all kinds |
+| GET | `/api/v1/cars/:id/charges/networks/:key/curve` | `NetworkCurve` | `from,to`; `key` must match `^[a-z0-9_]{1,40}$` (400); a key with no sessions in the window → 200 with empty arrays |
 | GET | `/api/v1/charges/:id` | `ChargeDetail` | |
 | PATCH | `/api/v1/charges/:id` | `ChargeSummary` | body `{cost: number|null}`; marks `cost_source: "manual"` |
 | GET | `/api/v1/charges/:id/price-suggestion` | `PriceSuggestion` | 404 when none |
@@ -1021,6 +1146,12 @@ interface CommandLogEntry {
 | POST | `/api/v1/integrations/tesla/sync` | 202 `TeslaFleetStatus` | body `{backfill?: boolean}` (true restarts the backfill from `backfill_from`); charging history + FSD history now, in the background; 400 `tesla_not_configured` |
 | POST | `/api/v1/integrations/tesla/rematch` | `TeslaRematchResult` | re-matches stored sessions (no network); applies costs per the settings |
 | GET | `/api/v1/integrations/tesla/sessions` | `{ items: TeslaChargingSession[] }` | `?status=`, `?limit=` (default 50, max 500); newest first |
+| GET | `/api/v1/setup` | `SetupStatus` | first-run state; see "Data source: MyTeslaMate (TeslaMateApi mirror)" |
+| GET | `/api/v1/mirror` | `MirrorStatus` | present in every mode |
+| POST | `/api/v1/mirror/sync` | 202 `MirrorStatus` | 404 `not_found` while no mirror is configured, 409 `busy` |
+| POST | `/api/v1/mirror/test` | `MirrorTestResult` | body `MirrorConfigInput` (`reset` ignored); dry run (`/cars` + `/globalsettings`), stores nothing; upstream failures are 200 `ok: false`; 400 `invalid_request` / `egress_blocked` (self-hosted URL not on the private network); strict rate limit |
+| PUT | `/api/v1/mirror/config` | `MirrorStatus` | body `MirrorConfigInput`; runs the test first (400 `mirror_test_failed`); switches to mirror mode without a restart; 409 `set_via_env` / `teslamate_mode` / `no_app_database` / `mirror_not_empty` (another instance's data: resend with `reset: true`) / `busy` / `not_a_mirror_database` / `encryption_key_missing` / `state_not_writable`; strict rate limit |
+| DELETE | `/api/v1/mirror/config` | `MirrorStatus` | UI-saved config only (409 `set_via_env`): stops syncing and forgets the URL, user and token; the mirrored data stays |
 | GET | `/api/v1/drives/:id/fsd` | `DriveFsd` | |
 | GET | `/api/v1/cars/:id/insights/fsd` | `FsdSummary` | `from,to` (drives starting in the window) |
 | GET | `/api/v1/cars/:id/heatmap` | `Heatmap` | `from,to,drive_ids=1,2,3,resolution (6..11),metric` |
@@ -1049,12 +1180,13 @@ interface CommandLogEntry {
   - Background job (every 5 min, and right after a schedule is enabled): finished sessions in geofences with an enabled
     schedule, `cost IS NULL`, ending after `enabled_at`. Older sessions are priced only through `recalculate-costs`.
   - DCFC Tracker skips sessions in geofences with an enabled schedule.
-- Error codes: `unauthorized` (401, also for users outside the allowlist), `csrf` (403), `bad_request` (400, e.g. login when not in password mode), `too_many_requests` (429 login throttle), `not_found` (404), `egress_blocked` (400: a saved notification/webhook/TeslaMateApi URL is not an allowed private Docker-network address, see docs/NETWORK.md).
+- Error codes: `schema_mismatch` (503, see "TeslaMate schema check"), `unauthorized` (401, also for users outside the allowlist), `csrf` (403), `bad_request` (400, e.g. login when not in password mode), `too_many_requests` (429 login throttle), `not_found` (404), `egress_blocked` (400: a saved notification/webhook/TeslaMateApi URL is not an allowed private Docker-network address, see docs/NETWORK.md).
 - Outbound HTTP (backend only) goes through `backend/src/egress.rs`. External: `dcfctracker.com`, opt-in `api.eia.gov` / `www.ecb.europa.eu` (fuel prices / exchange rates), the selected AI provider (`api.anthropic.com` | `api.openai.com` | `generativelanguage.googleapis.com`; no custom base URL), `<team>.cloudflareaccess.com`, the selected Tesla Fleet provider (see "Tesla Fleet connection"), HTTPS:443 only, each only when its feature is configured. The `local` AI provider is internal. Internal (ntfy/webhook, TeslaMateApi): RFC 1918 / `fd00::/8` only (plus `100.64.0.0/10` with `APERTURE_EGRESS_ALLOW_TAILNET=1`). URLs that users save for internal services are checked with `egress::validate_internal_url` before they are stored.
 - In password mode `Me.user` is `"admin"`.
 - The SPA's static assets are served without auth; `/api/*` (except `health` and `auth/login`) and `/tiles/*` require it.
 - TeslaMate ≥ 2.x publishes navigation as a JSON `active_route` topic; the backend parses it into the flat `active_route_*` fields.
-- Env: `APERTURE_NO_MIGRATE=1` skips creating the `aperture` schema (in-memory settings). Tailscale auth on a non-loopback bind needs `APERTURE_TRUSTED_PROXIES` (the tailscale sidecar's address; the header is then accepted only from that socket peer) or `APERTURE_ALLOW_NON_LOOPBACK=1` (`none` always needs loopback).
+- Env: `APERTURE_NO_MIGRATE=1` skips creating the `aperture` schema (in-memory settings) and the one-time copy
+  described in "Aperture's database". Tailscale auth on a non-loopback bind needs `APERTURE_TRUSTED_PROXIES` (the tailscale sidecar's address; the header is then accepted only from that socket peer) or `APERTURE_ALLOW_NON_LOOPBACK=1` (`none` always needs loopback).
   `cloudflare_access`, `pangolin` and `proxy_header` bind non-loopback by design and are protected as described below.
 - Cache headers: `/api/*` → `no-store` (SSE: `no-cache`); `index.html` / SPA fallback → `no-store`;
   hashed `/assets/*` → `public, max-age=31536000, immutable`; `/tiles/*` → `private, max-age=3600, no-transform`
@@ -1165,7 +1297,8 @@ interface CommandLogEntry {
   - Privacy: unless `share_precise_locations`, tool results round coordinates to 0.01° (~1 km), reduce addresses to the
     city, cap heat-map cells at H3 resolution 7, and never include VINs or drive paths.
   - Tools (`backend/src/ai/tools/`, one registry shared by chat and MCP). Read: `get_live_state`, `list_cars`,
-    `search_drives`, `search_charges`, `get_drive_stats`, `get_charge_stats`, `get_heatmap_summary`, `list_geofences`,
+    `search_drives`, `search_charges`, `get_drive_stats`, `get_charge_stats`, `get_charging_networks` (per-network stats
+    without stations), `get_heatmap_summary`, `list_geofences`,
     `get_geofence_schedules`,
     `list_dcfc_suggestions`, `compare_periods`, `explain_drive_efficiency`, `get_smart_charge_plan`,
     `list_tesla_charges` (Tesla-billed sessions and their match), `get_fsd_summary` (FSD miles per period and drive,
@@ -1336,6 +1469,213 @@ started, `automation.available` is false and the UI shows nothing of it). A Rust
 - Unplugging, leaving the geofence, editing the departure plan, or pausing resets the state machine; pausing sends
   nothing (the car keeps doing what it does). Without car control the plan is advisory only.
 
+## Aperture's database
+
+Aperture keeps **its own** data (settings, time-of-use schedules, cost sources, DCFC/Tesla bill/AI/fuel/vehicle
+caches, the command log, the mirror's bookkeeping: every table in schema `aperture`) in **its own** Postgres, not in
+TeslaMate's. TeslaMate's official backup is a `pg_dump` of its whole database and its restore recreates only the
+`public` and `private` schemas, so a schema of ours inside it trips the restore. TeslaMate's database only ever
+receives the edits TeslaMate's own UI can make: `geofences`, `charging_processes.cost` / `geofence_id`,
+`drives.start_geofence_id` / `end_geofence_id`.
+
+- Env (Aperture's database): `APERTURE_DB_URL`, or `APERTURE_DB_HOST` + `APERTURE_DB_PORT` (5432) +
+  `APERTURE_DB_NAME` (`aperture`) + `APERTURE_DB_USER` (`aperture`) + `APERTURE_DB_PASS`. `APERTURE_DB_URL` and
+  `APERTURE_DB_PASS` are secrets (env or `_FILE`). `DATABASE_*` stays TeslaMate's database.
+- Layouts (`backend/src/appdb/`):
+  - **separate** (`APERTURE_SOURCE=teslamate` with `APERTURE_DB_*`; the default deployment): two databases, two pools
+    (`AppState.db` = TeslaMate's, `AppState.app_db` = Aperture's). The schema name `aperture` is kept inside
+    Aperture's database. Aperture needs no `CREATE` in TeslaMate's database, only what the schema check lists (plus,
+    once, `SELECT` on the legacy schema for the copy below). Startup refuses an `APERTURE_DB_*` that points at a
+    TeslaMate database (one with `public.schema_migrations`).
+  - **legacy** (`teslamate` without `APERTURE_DB_*`): the `aperture` schema inside TeslaMate's database, as before
+    (one pool). Deprecated: one warning line at startup; everything keeps working.
+  - **mirror** (`APERTURE_SOURCE=teslamateapi`): one database, Aperture's, holding the TeslaMate-shaped mirror tables
+    and the `aperture` schema. Configured with `APERTURE_DB_*`; the older `DATABASE_*` names are still accepted (one
+    warning line at startup).
+- No query joins the two databases. Code that needs both reads Aperture's rows first and passes them to TeslaMate's
+  query as arrays (`= ANY($n)`, `UNNEST`), or the other way round, and merges in Rust. Writes that touch both use
+  `appdb::Tx2`: one transaction when the database is shared (legacy, mirror; atomic as before), otherwise two
+  transactions committed in a fixed order chosen so a crash between the commits leaves a state the readers and the
+  background jobs tolerate:
+  - Cost provenance (`aperture.cost_sources`, a suggestion's `applied_cost`, a bill's `applied_cost`) is only trusted
+    while it equals TeslaMate's `charging_processes.cost` (`cost_source` is otherwise `null`), so a leftover row is
+    ignored.
+  - Time-of-use background pricing: the `schedule` source commits first, then the cost (`cost IS NULL` is re-checked;
+    the next run prices a missed session again with the same result).
+  - Tesla bill applied: `cost_sources = tesla` commits first, then the cost, then the bill's status; the next sync
+    retries anything not yet `applied`.
+  - Enabling a schedule (moving the geofence's flat price into `saved_flat`) and a geofence edit while a schedule is
+    enabled: Aperture's side first. Disabling or deleting a schedule (restoring the flat price) and deleting a
+    geofence: TeslaMate's side first.
+  - DCFC: auto-apply and accept write the cost first (the suggestion then stays `pending`; accepting again answers
+    `cost already set`); undo marks the suggestion `undone` first.
+  - Geofence recalculation: the costs first (old sources no longer match the new costs and are ignored; removing
+    sources first could drop the `manual` protection of costs not yet rewritten). A manual cost edit (`PATCH
+    /charges/:id`): the `manual` source first, then the cost.
+  - Ion proposals: TeslaMate's side first (the proposal stays `pending`; applying it again reports it stale), except
+    the two "moves into Aperture" cases above.
+  Row locks keep one order on every path, so the two transactions cannot deadlock each other: a proposal row first
+  (Ion), then a suggestion row (DCFC), then TeslaMate's row (geofence, session), then a geofence's schedule row.
+- **Move from the legacy layout** (automatic): at startup in `teslamate` mode with `APERTURE_DB_*`, when Aperture's
+  database has no `aperture.app_meta` row `migrated_from_teslamate` and TeslaMate's database is reachable, every
+  known `aperture.*` table is copied from TeslaMate's database (one read-only snapshot) into Aperture's (one
+  transaction, dependency order, `ON CONFLICT DO NOTHING`, sequences moved past the copied ids). Values are copied
+  as stored: encrypted fields keep their envelopes and need the same master key. The marker records each legacy
+  table's row count; with no legacy schema it records that there was nothing to copy. A failed copy is logged and
+  retried at the next start (Aperture runs on its own database meanwhile). Nothing in TeslaMate's database is
+  changed or dropped by the copy. Tables a newer Aperture added and this one does not know are not copied (logged).
+- CLI `aperture drop-legacy-schema --yes` (same env as the server, separate layout only): drops schema `aperture`
+  from TeslaMate's database after the move. Refuses (exit 1, nothing dropped) without `--yes`, without the marker,
+  when the legacy schema has a table the copy did not know, or when any legacy table's row count differs from the
+  count recorded at the copy (e.g. an older Aperture kept writing there). Exit 0 also when there is nothing to drop.
+  It needs to own the schema (the `aperture` role created by `deploy/sql/aperture-role.sql` does).
+- `aperture rekey` re-encrypts the fields in Aperture's database (`APERTURE_DB_*`, else `DATABASE_*`).
+- Backups: back up **both** databases (TeslaMate's as TeslaMate documents; Aperture's `aperture-db` volume, e.g.
+  `pg_dump -Fc aperture`), plus `state/` and, separately, the master key.
+
+## TeslaMate schema check
+
+Aperture's SQL is checked at runtime, so a TeslaMate migration that drops or renames something Aperture uses must not
+turn into silent 500s. `backend/src/db/schema_check.rs` lists every TeslaMate table and column Aperture reads or writes,
+the enum labels it casts to (`billing_type`, `preferred_range`, `unit_of_length`, `unit_of_temperature`,
+`states_status`), the extensions it calls (`cube`, `earthdistance`), and the table privileges it needs (`SELECT` on every
+table; `INSERT/UPDATE/DELETE geofences`, `UPDATE drives`, `UPDATE charging_processes` unless View-only mode is on).
+- When: at startup (in the background, never blocking startup), every 60 s until the database answers, then every
+  30 min, and ~5 s after any query fails with an undefined table/column/function/type error.
+- Result: `Settings.teslamate_schema` (full `SchemaReport`) and `Health.teslamate_schema` (status only; Health needs no
+  auth). The server logs one line whenever the set of problems changes.
+- Errors: a query that hits SQLSTATE `42P01`, `42703`, `42883` or `42704` returns **503 `schema_mismatch`**
+  ("TeslaMate's database is missing something Aperture needs. See Settings → About."), not `db_error`.
+- UI: when `status === "mismatch"`, a banner names the affected features and links to Settings → About, which lists
+  every problem.
+- With Aperture's own database (`APERTURE_DB_*`, see "Aperture's database") nothing else is needed in TeslaMate's
+  database: no `CREATE` on it, no schema of Aperture's in it.
+- CLI: `aperture schema-check` (same `DATABASE_*` env as the server) prints the report and exits 0 when it is `ok`,
+  1 on a mismatch, 2 when the database is unreachable. CI runs it against a database migrated by the real TeslaMate image.
+- There is no supported-version range: Aperture checks the shape it needs, not TeslaMate's version number.
+
+## Data source: MyTeslaMate (TeslaMateApi mirror)
+
+For people who don't run TeslaMate themselves (e.g. MyTeslaMate's hosted TeslaMate with the "TeslaMate API & MQTT"
+add-on), Aperture can read from a **TeslaMateApi** instead of TeslaMate's database, and keeps its **own** copy of the
+data so every screen (heat maps, Insights, stats) works. Aperture never signs in to a MyTeslaMate account; it only
+talks to the user's own TeslaMateApi. User-facing name: **MyTeslaMate** whenever the host is `*.api.myteslamate.com`
+(`MirrorProvider` `myteslamate`), **TeslaMateApi** for a self-hosted one.
+
+MyTeslaMate has two tiers, and Aperture uses them separately:
+1. **TeslaMate API** (part of the MyTeslaMate subscription; the "Connectivity: TeslaMate API & MQTT" add-on, served at
+   `https://<instance>.api.myteslamate.com`, Basic Auth recommended): the **main data source**, mirrored as described
+   here.
+2. **API Access** (optional, pay as you go: Tesla Fleet API through `api.myteslamate.com`): Aperture's Tesla Fleet
+   provider `myteslamate` (see "Tesla Fleet connection"), for billed Supercharger sessions today.
+Aperture never uses `streaming.myteslamate.com` (it would take over the hosted TeslaMate's stream).
+
+### Configuration: in the app (primary) or env (advanced)
+
+- **First run** (`GET /setup` → `state: "unconfigured"`): neither TeslaMate's database (`DATABASE_*`) nor a mirror is
+  configured. With Aperture's own database (`APERTURE_DB_*`, the default deployment) the UI shows the onboarding;
+  `PUT /mirror/config` then switches the running process to mirror mode **without a restart**:
+  1. the config is validated exactly like the env variables below (`config::TmapiConfig::parse`, shared), and the
+     same dry run as `POST /mirror/test` must succeed;
+  2. the token is written to `secrets.age` as `APERTURE_TMAPI_TOKEN` (needs the master key: 409
+     `encryption_key_missing`, never plaintext), then `{url, auth, user}` to `aperture.settings` key `tmapi`;
+  3. Aperture's database is prepared with the same safety checks as at startup (`mirror::store::prepare_database`:
+     a database with TeslaMate's `schema_migrations` but no `aperture.mirror_meta` row is refused, 409
+     `not_a_mirror_database`);
+  4. a MyTeslaMate host is selected in the egress guard (`egress::select_tmapi_host`, a guarded setter that only
+     accepts a validated `*.api.myteslamate.com` host; `egress::tmapi_mirror()` re-reads it on every client build);
+  5. the sync and the live poller start (they run in every mode and idle while no mirror is configured).
+  At startup a config saved this way is loaded the same way (env still wins).
+- **Changing the instance**: allowed when the mirror is empty, or with `reset: true`, which first empties the
+  mirrored TeslaMate tables (`cars`, `car_settings`, `settings`, `drives`, `positions`, `charging_processes`,
+  `charges`, `addresses`, `states`, `updates`) and the mirror bookkeeping (`aperture.mirror_sync`,
+  `aperture.mirror_details`), then records the new host in `aperture.mirror_meta`. Without it: 409
+  `mirror_not_empty`. Aperture's own tables (the rest of schema `aperture`) and the Aperture-only `geofences` are
+  never touched. Same host (e.g. a new password): no reset needed. 409 `busy` while a sync runs.
+- **Disconnect** (`DELETE /mirror/config`): forgets the UI-saved config (settings row and token) and stops syncing; the
+  mirrored data stays (saving the same instance again resumes). `GET /setup` is then `unconfigured` again.
+- **Env wins**: with `APERTURE_SOURCE=teslamateapi` the config comes from `APERTURE_TMAPI_*` (`config_source` `env`,
+  or `file` when the token came from `APERTURE_TMAPI_TOKEN_FILE`); the UI shows it read-only and `PUT`/`DELETE
+  /mirror/config` answer 409 `set_via_env`.
+- **Self-hosted TeslaMate** (`DATABASE_*` set, `state: "teslamate"`) cannot be switched from the UI (409
+  `teslamate_mode`); the UI explains this and links the docs.
+- All of `/mirror/test`, `PUT`/`DELETE /mirror/config` are mutating routes: authenticated, `X-Aperture` (CSRF) header,
+  refused in View-only mode (403 `view_only`, or not registered with `APERTURE_VIEW_ONLY=on`). `test` and `PUT` use the
+  strict per-client rate limit (like login and Ion chat). The test respects egress: a MyTeslaMate host is reached only
+  after `validate_tmapi_host` (without selecting it), blocked while internet access is off (`ok: false`,
+  `error_code: "blocked"`); any other host must be a private network address (`egress::validate_internal_url`, else
+  400 `egress_blocked`).
+
+### Env (advanced)
+
+- Env (read only when `APERTURE_SOURCE=teslamateapi`; default `teslamate` = today's direct mode):
+  - `APERTURE_TMAPI_URL` (required): `https://<instance>.api.myteslamate.com` (external, see Egress) or an `http(s)://`
+    address on the private Docker network (a self-hosted TeslaMateApi; internal). No path, query or credentials in it.
+  - `APERTURE_TMAPI_AUTH`: `basic` (default; recommended for MyTeslaMate: their gateway checks it on every endpoint)
+    or `bearer` (TeslaMateApi's `API_TOKEN`; upstream TeslaMateApi does not protect its read endpoints with it).
+  - `APERTURE_TMAPI_USER` (basic): default = the first DNS label of a `*.api.myteslamate.com` host; required otherwise.
+  - `APERTURE_TMAPI_TOKEN` (required; secret: env or `_FILE`): the password/token. Sent only in the `Authorization`
+    header (never `?token=`), never logged, never returned (`token_last4` only).
+  - `APERTURE_DB_*`: **Aperture's own** Postgres (the bundled `aperture-db` service: internal network only, no
+    published port, password from a `_FILE` secret); see "Aperture's database". The older `DATABASE_*` names still
+    work here (with a startup warning). `MQTT_*` is ignored in this mode.
+- Safety: at startup Aperture refuses to run in this mode against a database that has TeslaMate's `schema_migrations`
+  but no `aperture.mirror_meta` row (it never writes a mirror into a real TeslaMate database). On an empty database it
+  creates TeslaMate's table layout in `public` (`backend/src/mirror/schema.sql`, same shape the TeslaMate schema check
+  and CI verify) plus `aperture.mirror_meta(id = 1, created_at, tmapi_host)`,
+  `aperture.mirror_sync(car_id, kind, synced_through, updated_at)` and
+  `aperture.mirror_details(kind, id, car_id, fetched_at, points, attempts, last_error)` (one row per finished
+  drive/charge: whether its detail was fetched). All existing queries then work unchanged.
+- Egress: `Purpose::TeslaMateMirror`. External only for hosts matching `*.api.myteslamate.com` (allowlist key
+  `tmapi_myteslamate`), HTTPS:443, certificates verified, no redirects; blocked while internet access is off (Ultra
+  Secure Mode); `MirrorStatus.blocked_reason` says so. Any other host must be a private Docker-network address
+  (`egress::internal` rules). Exactly one MyTeslaMate host is selected at a time (from `APERTURE_TMAPI_URL` at
+  startup, or from the UI-saved config); no other `*.api.myteslamate.com` host is reachable by the sync, and only the
+  dry run of `POST /mirror/test` may reach the validated host under test.
+- TeslaMateApi quirks the client handles: errors arrive as HTTP 200 `{"error": "..."}`; empty lists are `null`;
+  values are in TeslaMate's display units (each response has `units`) and are converted back to metric; timestamps
+  carry the container's offset and are stored as UTC; a 404 without a JSON body means the add-on is off.
+- Sync (`backend/src/mirror/`): every 5 min, at startup, and on `POST /api/v1/mirror/sync`. One run:
+  `/globalsettings` → `settings`; `/cars` → `cars` (+ `car_settings`); per car, `/drives` and `/charges` with
+  `startDate = synced_through − 1 day` (`show=500`, paged) → `drives` / `charging_processes` (finished ones only,
+  TeslaMate's ids kept, upsert); then details for rows without them, at most 2 requests/s and 300 per run:
+  `/drives/:id` → `positions` (+ `start/end_position_id`, `ascent`/`descent` from the elevations),
+  `/charges/:id` → `charges` (the curve); `/updates` → `updates`. The first runs backfill all history.
+  The `addresses` rows (one per distinct address string, `display_name` = the string) are written from the list
+  rows already, so places show before the detail arrives. A charging process gets a position from the list's
+  coordinates with id `−charge_id` (TeslaMateApi does not expose TeslaMate's; negative ids never collide).
+  A finished drive/charge never changes upstream, so a fetched detail is never fetched again; a detail
+  TeslaMateApi answers with `{"error"}` is retried on the next runs and given up after 3 attempts (it then
+  counts as done for `backfill_complete`). The list's `cost` of `0` (TeslaMateApi's NULL) is stored as NULL.
+- Live: `/status` is polled every 30 s while a client is connected to `/api/v1/stream` (else every 5 min) and fed into
+  the same live hub as MQTT. State changes seen by the poller are appended to `states` (so sleep/vampire stats only
+  cover the time Aperture has been running; the MyTeslaMate fork's `/parkings` is not used).
+- Writes (geofences, costs, tariffs, Tesla bills) work on Aperture's copy only and are never sent to TeslaMateApi.
+  **Geofences are "Aperture only"** in this mode: TeslaMateApi has no geofence endpoints (upstream 1.25 and the
+  MyTeslaMate fork, checked 2026-12-01), so Aperture can neither read the user's TeslaMate geofences nor write them.
+  The UI labels the Geofences page "Aperture only" (`Health.source === "teslamateapi"`). After every sync run, rows
+  without a geofence get the nearest geofence containing their position (`db::geofences::assign_all_unassigned`,
+  TeslaMate's own rule). When TeslaMateApi gains geofence endpoints, this mode will sync them instead.
+  A later sync never overwrites `cost`, `geofence_id` or `start/end_geofence_id` that Aperture set.
+- Not available in this mode: TPMS history, positions outside drives, car commands through this TeslaMateApi.
+- Endpoints: `GET /api/v1/setup` → `SetupStatus`; `GET /api/v1/mirror` → `MirrorStatus`; `POST /api/v1/mirror/sync`
+  → 202 `MirrorStatus` (409 `busy` while a run is active; 404 `not_found` while no mirror is configured);
+  `POST /api/v1/mirror/test` → `MirrorTestResult`; `PUT /api/v1/mirror/config` → `MirrorStatus`;
+  `DELETE /api/v1/mirror/config` → `MirrorStatus`.
+- UI:
+  - **Onboarding** (`SetupStatus.state === "unconfigured"`): a full page instead of empty screens, "Where is your
+    TeslaMate?" → MyTeslaMate (URL, login prefilled from the instance name, password, Test → the cars found, Save →
+    the import starts; then optional "API Access" for Supercharger bills, saved as Tesla Fleet provider
+    `myteslamate` with `PUT /integrations/tesla`, skippable; then "Importing your history…" with the progress) or
+    "I host TeslaMate myself" (set up on the server with `DATABASE_*`; links the docs).
+  - **Settings → MyTeslaMate** (`MirrorStatus.provider === "myteslamate"`; replaces "Data source"): "TeslaMate API,
+    included with your subscription" (status, host, sign-in, ••••last4, import progress, Sync now, Change /
+    Disconnect for `config_source: "settings"`), and "API Access, optional, pay as you go" (what it unlocks,
+    connect/disconnect through the Tesla Fleet endpoints, calls today). Tesla Connection then shows a one-line
+    "Managed on the MyTeslaMate page" link when its provider is `myteslamate`.
+  - **Settings → Data source** stays for self-hosted TeslaMate and a self-hosted TeslaMateApi.
+  - While the backfill is incomplete, history screens show "Importing your history…" with the progress.
+
 ## Car control (TeslaMateApi, optional)
 
 Aperture is **read-only by default**. Sending commands to the car needs both layers switched on:
@@ -1383,9 +1723,10 @@ Full operator guide: docs/SECRETS.md.
 - **Lookup order** for every secret: plain env var (source `env`), then `<VAR>_FILE` (source `file`; the Postgres/Docker
   secrets convention: the file's content with trailing CR/LF trimmed), then `$APERTURE_STATE_DIR/secrets.age` (source
   `settings`). `_FILE` is the preferred way to pass secrets. Covered: `APERTURE_SESSION_SECRET`, `APERTURE_PROXY_SECRET`,
-  `APERTURE_PASSWORD_HASH`, `DATABASE_URL`, `DATABASE_PASS`, `MQTT_PASSWORD`, `TESLAMATEAPI_TOKEN`, the AI keys
+  `APERTURE_PASSWORD_HASH`, `DATABASE_URL`, `DATABASE_PASS`, `APERTURE_DB_URL`, `APERTURE_DB_PASS`, `MQTT_PASSWORD`, `TESLAMATEAPI_TOKEN`, the AI keys
   (`APERTURE_{ANTHROPIC,OPENAI,GEMINI,LOCAL_AI}_API_KEY`), `APERTURE_DCFC_API_KEY`, `APERTURE_EIA_API_KEY`,
-  `APERTURE_NOTIFY_URL`, `APERTURE_NOTIFY_TOKEN`, `APERTURE_{MYTESLAMATE,TESLEMETRY}_TOKEN`, `APERTURE_TESLA_REFRESH_TOKEN`.
+  `APERTURE_NOTIFY_URL`, `APERTURE_NOTIFY_TOKEN`, `APERTURE_{MYTESLAMATE,TESLEMETRY}_TOKEN`, `APERTURE_TESLA_REFRESH_TOKEN`,
+  `APERTURE_TMAPI_TOKEN` (the MyTeslaMate / TeslaMateApi password saved by `PUT /mirror/config`).
   Setting both `VAR` and `VAR_FILE` uses `VAR`; an unreadable `_FILE` refuses to start.
 - **Master key:** an age X25519 identity (`AGE-SECRET-KEY-1...`) read from `APERTURE_MASTER_KEY_FILE` (default
   `/run/secrets/aperture_master_key`, a Docker secret). Never an env var value, never inside the state dir (startup

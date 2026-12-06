@@ -6,6 +6,8 @@
 //! Only FAKE VINs are used: check digits are computed here and the serial is 000000, which is
 //! never assigned to a real car.
 
+mod common;
+
 use std::{
     collections::HashMap,
     sync::{
@@ -114,8 +116,11 @@ async fn app(pool: &PgPool, vpic_base: &str, recalls_base: &str) -> Router {
     .map(|(k, v)| (k.to_string(), v))
     .collect();
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
-    let kv = KvStore::init(Some(pool.clone()), false).await;
-    build_router(AppState::new(cfg, Some(pool.clone()), Arc::new(LiveHub::new()), kv).with_nhtsa_test_base_urls(vpic_base, recalls_base))
+    let own = common::app_db(pool).await;
+    let kv = KvStore::init(Some(own.clone()), false).await;
+    build_router(
+        AppState::with_app_db(cfg, Some(pool.clone()), Some(own), Arc::new(LiveHub::new()), kv).with_nhtsa_test_base_urls(vpic_base, recalls_base),
+    )
 }
 
 async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value, String) {
@@ -142,18 +147,25 @@ async fn get(app: &Router, uri: &str) -> (Value, String) {
 
 /// Fixture car 9 with a fake VIN; NHTSA caches and vehicle settings cleared.
 async fn reset(pool: &PgPool) {
+    let own = common::app_db(pool).await;
     for q in [
         "DELETE FROM aperture.vehicle_vin_decodes",
         "DELETE FROM aperture.vehicle_recalls",
         "DELETE FROM aperture.settings WHERE key = 'vehicle' OR key LIKE 'vehicle:%'",
     ] {
-        let _ = sqlx::query(q).execute(pool).await;
+        let _ = sqlx::query(q).execute(own.pg()).await;
     }
     sqlx::query("DELETE FROM cars WHERE id = $1").bind(CAR as i16).execute(pool).await.unwrap();
+    // cars.settings_id is unique in TeslaMate: the extra car gets its own car_settings row.
+    sqlx::query("INSERT INTO car_settings (id) VALUES ($1) ON CONFLICT (id) DO NOTHING")
+        .bind(CAR)
+        .execute(pool)
+        .await
+        .unwrap();
     sqlx::query(
         "INSERT INTO cars (id, eid, vid, model, efficiency, inserted_at, updated_at, vin, name, trim_badging, settings_id, \
          wheel_type, display_priority, marketing_name) \
-         VALUES ($1, 9000009, 9000009, '3', 0.15, '2021-04-01 00:00:00', '2021-04-01 00:00:00', $2, 'Demo LR', '74D', 1, \
+         VALUES ($1, 9000009, 9000009, '3', 0.15, '2021-04-01 00:00:00', '2021-04-01 00:00:00', $2, 'Demo LR', '74D', $1, \
          'Pinwheel18', 9, 'Long Range')",
     )
     .bind(CAR as i16)
@@ -165,7 +177,8 @@ async fn reset(pool: &PgPool) {
 
 async fn cleanup(pool: &PgPool) {
     sqlx::query("DELETE FROM cars WHERE id = $1").bind(CAR as i16).execute(pool).await.unwrap();
-    let _ = sqlx::query("DELETE FROM aperture.settings WHERE key = 'vehicle' OR key LIKE 'vehicle:%'").execute(pool).await;
+    let own = common::app_db(pool).await;
+    let _ = sqlx::query("DELETE FROM aperture.settings WHERE key = 'vehicle' OR key LIKE 'vehicle:%'").execute(own.pg()).await;
     egress::set_public_data_enabled(Purpose::NhtsaVpic, false);
     egress::set_public_data_enabled(Purpose::NhtsaRecalls, false);
 }
@@ -253,10 +266,10 @@ async fn offline_profile_never_exposes_the_vin() {
     assert_eq!(s, StatusCode::NOT_FOUND);
 
     // The service function used by other features.
-    let prof = aperture::vehicle::profile(&pool, CAR).await.unwrap().unwrap();
+    let prof = aperture::vehicle::profile(&pool, Some(&common::app_db(&pool).await), CAR).await.unwrap().unwrap();
     assert_eq!(prof.vehicle_class, Some("sedan"));
     assert_eq!(prof.nominal_capacity_kwh(), Some(77.0));
-    assert!(aperture::vehicle::profile(&pool, 999).await.unwrap().is_none());
+    assert!(aperture::vehicle::profile(&pool, None, 999).await.unwrap().is_none());
     cleanup(&pool).await;
 }
 
@@ -312,7 +325,7 @@ async fn nhtsa_decode_and_recalls_via_settings() {
     // Cached permanently, keyed by a hash: the VIN itself is not stored.
     get(&app, &format!("/api/v1/cars/{CAR}/vehicle")).await;
     assert_eq!(mock.vpic.load(Ordering::SeqCst), 1);
-    let stored: String = sqlx::query_scalar("SELECT vin_sha256 || data::text FROM aperture.vehicle_vin_decodes").fetch_one(&pool).await.unwrap();
+    let stored: String = sqlx::query_scalar("SELECT vin_sha256 || data::text FROM aperture.vehicle_vin_decodes").fetch_one(common::app_db(&pool).await.pg()).await.unwrap();
     assert!(!stored.contains(&full) && !stored.contains("000000"));
 
     let (rec, _) = get(&app, &format!("/api/v1/cars/{CAR}/vehicle/recalls")).await;
@@ -335,7 +348,7 @@ async fn nhtsa_decode_and_recalls_via_settings() {
     assert_eq!(q[0]["modelYear"], "2021");
 
     // A stale cache is refreshed.
-    sqlx::query("UPDATE aperture.vehicle_recalls SET fetched_at = now() - interval '25 hours'").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE aperture.vehicle_recalls SET fetched_at = now() - interval '25 hours'").execute(common::app_db(&pool).await.pg()).await.unwrap();
     get(&app, &format!("/api/v1/cars/{CAR}/vehicle/recalls")).await;
     assert_eq!(mock.recalls.load(Ordering::SeqCst), 2);
 
@@ -351,7 +364,7 @@ async fn nhtsa_decode_and_recalls_via_settings() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
 
     // Enabled but the decode fails (cache cleared, mock unreachable): the error is short and VIN-free.
-    sqlx::query("DELETE FROM aperture.vehicle_vin_decodes").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM aperture.vehicle_vin_decodes").execute(common::app_db(&pool).await.pg()).await.unwrap();
     let dead = app_dead(&pool).await;
     call(&dead, Method::PUT, "/api/v1/vehicle/settings", Some(json!({"nhtsa_vin_decode": true}))).await;
     let (r, raw) = get(&dead, &format!("/api/v1/cars/{CAR}/vehicle")).await;

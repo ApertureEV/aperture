@@ -1,8 +1,8 @@
 import { isSsoMode, session } from '@/lib/session'
 import { withBase } from '@/lib/base'
 import type { SecuritySettings, SecurityPatch,
-  ApiErrorBody, AuthMode, Bucket, Car, CarSummary, ChargeDetail, ChargeStats, ChargeSummary, DriveDetail, DriveStats,
-  DeparturePlan, DeparturePlanInput, SmartCharge, SmartChargePatch, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, Heatmap, HeatMetric, LiveState, MapConfig, Me,
+  ApiErrorBody, AuthMode, Bucket, Car, CarSummary, ChargeDetail, ChargeStats, ChargeSummary, ChargingNetworks, DriveDetail, DriveStats, NetworkCurve, NetworkKey,
+  DeparturePlan, DeparturePlanInput, SmartCharge, SmartChargePatch, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, MirrorStatus, MirrorConfigInput, MirrorTestResult, SetupStatus, Heatmap, HeatMetric, LiveState, MapConfig, Me,
   Page, RecalcResult, Settings, DcfcSettings, DcfcSettingsInput, DcfcStatus, DcfcTestResult, PriceSuggestion,
   CarCommandName, CarCommandRequest, CommandLogEntry, CommandParams, CommandResult,
   BatteryHealth, EnergyBreakdown, FuelInput, FuelStatus, InsightSettings, NotificationSettings, NotificationSettingsInput, NotificationTestResult, Recap, Savings,
@@ -158,11 +158,15 @@ export const api = {
   drive: (id: number) => request<DriveDetail>(`/drives/${id}`),
   charges: (
     id: number,
-    q: RangeQuery & { limit?: number; cursor?: string | null; geofence_id?: number | null; kind?: 'ac' | 'dc' | null },
+    q: RangeQuery & { limit?: number; cursor?: string | null; geofence_id?: number | null; kind?: 'ac' | 'dc' | null; network?: NetworkKey | null },
     signal?: AbortSignal,
   ) => request<Page<ChargeSummary>>(`/cars/${id}/charges`, { query: { ...q }, signal }),
   chargeStats: (id: number, q: RangeQuery & { bucket?: Bucket }) =>
     request<ChargeStats>(`/cars/${id}/charges/stats`, { query: { ...q } }),
+  chargingNetworks: (id: number, q: RangeQuery & { bucket?: Bucket }) =>
+    request<ChargingNetworks>(`/cars/${id}/charges/networks`, { query: { ...q } }),
+  networkCurve: (id: number, key: NetworkKey, q: RangeQuery) =>
+    request<NetworkCurve>(`/cars/${id}/charges/networks/${encodeURIComponent(key)}/curve`, { query: { ...q } }),
   charge: (id: number) => request<ChargeDetail>(`/charges/${id}`),
   updateChargeCost: (id: number, cost: number | null) =>
     request<ChargeSummary>(`/charges/${id}`, { method: 'PATCH', body: { cost } satisfies ChargeCostPatch }),
@@ -174,6 +178,14 @@ export const api = {
   testDcfc: () => request<DcfcTestResult>('/integrations/dcfc/test', { method: 'POST' }),
   dcfcStatus: () => request<DcfcStatus>('/integrations/dcfc/status'),
   syncDcfc: () => request<DcfcStatus>('/integrations/dcfc/sync', { method: 'POST' }),
+  // ---- Data source: TeslaMateApi mirror. Sync: 202 MirrorStatus, 409 busy while a run is active, 404 in "teslamate" mode.
+  mirror: () => request<MirrorStatus>('/mirror'),
+  syncMirror: () => request<MirrorStatus>('/mirror/sync', { method: 'POST' }),
+  // First-run setup and the UI-saved mirror config (docs/API.md "Data source: MyTeslaMate (TeslaMateApi mirror)").
+  setup: () => request<SetupStatus>('/setup'),
+  testMirror: (body: MirrorConfigInput) => request<MirrorTestResult>('/mirror/test', { method: 'POST', body: { ...body, reset: undefined } }),
+  saveMirrorConfig: (body: MirrorConfigInput) => request<MirrorStatus>('/mirror/config', { method: 'PUT', body }),
+  deleteMirrorConfig: () => request<MirrorStatus>('/mirror/config', { method: 'DELETE' }),
   // ---- Tesla Fleet connection (optional)
   teslaFleet: () => request<TeslaFleetSettings>('/integrations/tesla'),
   updateTeslaFleet: (body: TeslaFleetSettingsInput) => request<TeslaFleetSettings>('/integrations/tesla', { method: 'PUT', body }),

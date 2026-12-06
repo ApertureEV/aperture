@@ -2,7 +2,7 @@
 // drill-down rows with chevrons, footnotes, the "Advanced" row and write-only key fields.
 import { Link } from '@tanstack/react-router'
 import { isValidElement, useState, type ReactNode } from 'react'
-import { Bell, Car, DashboardSpeed, EvPlug, Flash, GasTank, Globe, InfoCircle, Key, MapPin, NavArrowRight, Settings, Shield, ShieldCheck, Sparks, User } from 'iconoir-react'
+import { Bell, Car, DashboardSpeed, Database, EvPlug, Flash, GasTank, Globe, InfoCircle, Key, MapPin, NavArrowRight, Settings, Shield, ShieldCheck, Sparks, User } from 'iconoir-react'
 import type { IconName, SectionId } from '@/lib/settingsNav'
 import { sectionPath } from '@/lib/settingsNav'
 import { maskedKey } from '@/lib/dcfc'
@@ -28,6 +28,7 @@ const ICONS: Record<IconName, typeof User> = {
   globe: Globe,
   plug: EvPlug,
   info: InfoCircle,
+  database: Database,
 }
 
 /** Square icon tile like iOS Settings. Blue by default; neutral (black/white) for system pages. */

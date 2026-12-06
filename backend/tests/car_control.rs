@@ -414,10 +414,12 @@ mod enabled {
             eprintln!("TEST_DATABASE_URL not set; skipping");
             return;
         };
+        // The command log is one of Aperture's own tables (its own database when configured).
+        let db_url = std::env::var("TEST_APP_DATABASE_URL").unwrap_or(db_url);
         let pool = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect(&db_url).await.unwrap();
         let (url, m) = mock().await;
         let CarControlConfig::Enabled(t) = enabled_cfg(&url, &[], Duration::ZERO).car_control else { panic!() };
-        let cc = CarControl::new(t, Some(pool.clone()), false).unwrap();
+        let cc = CarControl::new(t, Some(aperture::appdb::AppDb::separate(pool.clone())), false).unwrap();
         let car = 900_000 + (std::process::id() as i64 % 10_000);
         let by = ConfirmedBy { user: Some("demo@example.com".into()), via: "ui" };
         cc.execute(car, CarCommand::SetChargeLimit { percent: 70 }, by.clone()).await.unwrap();

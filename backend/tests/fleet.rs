@@ -222,8 +222,9 @@ async fn state(pool: &PgPool, dir: &Path, base: &str, env: &[(&str, &str)]) -> A
     m.insert("APERTURE_STATE_DIR".into(), dir.display().to_string());
     let _key = common::with_master_key(&mut m, dir);
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
-    let kv = KvStore::init(Some(pool.clone()), false).await;
-    AppState::new(cfg, Some(pool.clone()), Arc::new(LiveHub::new()), kv).with_fleet_test_base_urls(base, base)
+    let own = common::app_db(pool).await;
+    let kv = KvStore::init(Some(own.clone()), false).await;
+    AppState::with_app_db(cfg, Some(pool.clone()), Some(own), Arc::new(LiveHub::new()), kv).with_fleet_test_base_urls(base, base)
 }
 
 async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value, String) {
@@ -243,13 +244,14 @@ async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (
 }
 
 async fn reset(pool: &PgPool) {
+    let own = common::app_db(pool).await;
     for q in [
         "DELETE FROM aperture.tesla_charging_sessions",
         "DELETE FROM aperture.fsd_samples",
         "DELETE FROM aperture.cost_sources WHERE charge_id = 2",
         "DELETE FROM aperture.settings WHERE key IN ('fleet', 'fleet_sync', 'fleet_calls', 'fleet_fsd_cursor:1', 'insights', 'currency')",
     ] {
-        let _ = sqlx::query(q).execute(pool).await;
+        let _ = sqlx::query(q).execute(own.pg()).await;
     }
     sqlx::query("UPDATE charging_processes SET cost = 0 WHERE id = $1").bind(SC_CHARGE as i32).execute(pool).await.unwrap();
 }
@@ -358,6 +360,7 @@ async fn settings_tokens_and_no_leaks() {
 #[tokio::test]
 async fn myteslamate_import_matching_and_precedence() {
     let Some(pool) = pool().await else { return eprintln!("TEST_DATABASE_URL not set; skipping") };
+    let own = common::app_db(&pool).await;
     let _g = LOCK.lock().await;
     reset(&pool).await;
     let (base, m) = start_mock().await;
@@ -390,7 +393,7 @@ async fn myteslamate_import_matching_and_precedence() {
     assert!(by_id["9001"]["score"].as_f64().unwrap() > 0.8);
     assert_eq!(by_id["9002"]["status"], "no_car");
     assert_eq!(by_id["9003"]["status"], "unmatched");
-    let raw_db: Value = sqlx::query_scalar("SELECT raw FROM aperture.tesla_charging_sessions WHERE id = '9001'").fetch_one(&pool).await.unwrap();
+    let raw_db: Value = sqlx::query_scalar("SELECT raw FROM aperture.tesla_charging_sessions WHERE id = '9001'").fetch_one(own.pg()).await.unwrap();
     // Stored encrypted (v1 envelope); decrypts to the raw JSON without the VIN.
     assert!(raw_db.as_str().is_some_and(|v| v.starts_with("v1:")), "raw JSON is encrypted at rest");
     assert!(!raw_db.to_string().contains("siteLocationName"));
@@ -400,13 +403,13 @@ async fn myteslamate_import_matching_and_precedence() {
     // Re-sync is idempotent; DCFC Tracker never prices this session.
     let st = sync_and_wait(&a, None).await;
     assert_eq!((st["last_result"]["new"].as_u64(), st["sessions"]["applied"].as_u64()), (Some(0), Some(1)), "{st}");
-    let dcfc: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.price_suggestions WHERE charge_id = 2").fetch_one(&pool).await.unwrap_or(0);
+    let dcfc: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.price_suggestions WHERE charge_id = 2").fetch_one(own.pg()).await.unwrap_or(0);
     assert_eq!(dcfc, 0);
 
     // A manual cost wins…
     let (s, _, _) = call(&a, Method::PATCH, &format!("/api/v1/charges/{SC_CHARGE}"), Some(json!({"cost": 25.0}))).await;
     assert_eq!(s, StatusCode::OK);
-    sqlx::query("UPDATE aperture.tesla_charging_sessions SET status = 'unmatched' WHERE id = '9001'").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE aperture.tesla_charging_sessions SET status = 'unmatched' WHERE id = '9001'").execute(own.pg()).await.unwrap();
     let (s, r, _) = call(&a, Method::POST, "/api/v1/integrations/tesla/rematch", None).await;
     assert_eq!(s, StatusCode::OK, "{r}");
     let c = charge(&a).await;
@@ -417,7 +420,7 @@ async fn myteslamate_import_matching_and_precedence() {
     let c = charge(&a).await;
     assert_eq!((c["cost"].as_f64(), c["cost_source"].as_str()), (Some(19.68), Some("tesla")), "{c}");
     let prev: (Option<f64>, Option<String>) = sqlx::query_as("SELECT prev_cost::float8, prev_source FROM aperture.tesla_charging_sessions WHERE id = '9001'")
-        .fetch_one(&pool)
+        .fetch_one(own.pg())
         .await
         .unwrap();
     assert_eq!(prev, (Some(0.0), Some("teslamate".into())), "the first cost it replaced is kept");
@@ -438,6 +441,7 @@ async fn myteslamate_import_matching_and_precedence() {
 #[tokio::test]
 async fn currency_needs_fx_then_converts() {
     let Some(pool) = pool().await else { return eprintln!("TEST_DATABASE_URL not set; skipping") };
+    let own = common::app_db(&pool).await;
     let _g = LOCK.lock().await;
     reset(&pool).await;
     let (base, m) = start_mock().await;
@@ -452,9 +456,9 @@ async fn currency_needs_fx_then_converts() {
     let c = charge(&a).await;
     assert_eq!((c["cost"].as_f64(), c["tesla_bill"]["status"].as_str()), (Some(0.0), Some("needs_fx")), "{c}");
     // ECB on with a rate for the session day: converted through USD.
-    aperture::fuel::store::ensure_schema(&pool).await.unwrap();
-    sqlx::query("DELETE FROM aperture.fx_rates").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO aperture.fx_rates (day, currency, per_eur) VALUES ('2026-11-11', 'USD', 1.08)").execute(&pool).await.unwrap();
+    aperture::fuel::store::ensure_schema(&own).await.unwrap();
+    sqlx::query("DELETE FROM aperture.fx_rates").execute(own.pg()).await.unwrap();
+    sqlx::query("INSERT INTO aperture.fx_rates (day, currency, per_eur) VALUES ('2026-11-11', 'USD', 1.08)").execute(own.pg()).await.unwrap();
     let (s, _, _) = call(&a, Method::PUT, "/api/v1/insights/settings", Some(json!({"ecb_enabled": true}))).await;
     assert_eq!(s, StatusCode::OK);
     call(&a, Method::POST, "/api/v1/integrations/tesla/rematch", None).await;
@@ -464,7 +468,7 @@ async fn currency_needs_fx_then_converts() {
     assert_eq!(c["tesla_bill"]["fx"]["from"], "USD");
     assert_eq!(c["tesla_bill"]["fx"]["to"], "EUR");
     assert_eq!(c["tesla_bill"]["fx"]["date"], "2026-11-11");
-    sqlx::query("DELETE FROM aperture.fx_rates").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM aperture.fx_rates").execute(own.pg()).await.unwrap();
     reset(&pool).await;
 }
 
@@ -521,6 +525,7 @@ async fn tesla_direct_refresh_rotation() {
 #[tokio::test]
 async fn teslemetry_fsd_attribution_sse_and_tools() {
     let Some(pool) = pool().await else { return eprintln!("TEST_DATABASE_URL not set; skipping") };
+    let own = common::app_db(&pool).await;
     let _g = LOCK.lock().await;
     reset(&pool).await;
     let (base, m) = start_mock().await;
@@ -570,9 +575,9 @@ async fn teslemetry_fsd_attribution_sse_and_tools() {
     let stop = std::sync::atomic::AtomicBool::new(false);
     let cursor = aperture::fleet::teslemetry::stream_once(&ctx, VIN, None, &stop, |d| {
         let g = g2.clone();
-        let pool = pool.clone();
+        let own = own.clone();
         async move {
-            aperture::fleet::store::insert_samples(&pool, 1, &d.readings, "stream").await.unwrap();
+            aperture::fleet::store::insert_samples(&own, 1, &d.readings, "stream").await.unwrap();
             g.lock().unwrap().extend(d.readings);
         }
     })

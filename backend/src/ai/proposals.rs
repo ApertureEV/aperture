@@ -6,6 +6,7 @@
 //! the same service functions as the normal endpoints, mark the proposal and
 //! write an `aperture.ai_audit` row.
 
+use crate::appdb::{AppDb, CommitOrder, Tx2};
 use axum::http::StatusCode;
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -88,7 +89,7 @@ Do not say it was applied.";
 
 /// Stores a pending proposal and returns the tool result.
 pub async fn create(ctx: &ToolCtx, p: NewProposal) -> Result<ToolOutput, ToolError> {
-    let pool = ctx.pool()?;
+    let pool = ctx.app_pool()?;
     if !ctx.st.ai.ensure_schema(pool, ctx.st.cfg.no_migrate).await {
         return Err(ToolError::Failed("proposal storage is unavailable".into()));
     }
@@ -159,7 +160,7 @@ fn same_fields(a: &Value, b: &Value, keys: &[&str]) -> bool {
     })
 }
 
-async fn current_geofence(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: i64) -> Result<Option<Value>, AppError> {
+async fn current_geofence(tx: &mut sqlx::PgConnection, id: i64) -> Result<Option<Value>, AppError> {
     Ok(geofences::input_for_update(tx, id).await?.map(|g| crate::ai::tools::geofence_fields(&g)))
 }
 
@@ -167,8 +168,8 @@ fn plan_key_fields(p: &DeparturePlan) -> Value {
     crate::ai::tools::plan_fields(p)
 }
 
-async fn load(st: &AppState) -> Result<&sqlx::PgPool, AppError> {
-    let pool = st.pool()?;
+async fn load(st: &AppState) -> Result<&AppDb, AppError> {
+    let pool = st.app_pool()?;
     if !st.ai.ensure_schema(pool, st.cfg.no_migrate).await {
         return Err(AppError::new(StatusCode::SERVICE_UNAVAILABLE, "ai_storage_unavailable", "AI tables are not available"));
     }
@@ -184,15 +185,18 @@ fn not_found() -> AppError {
 /// Executes a pending proposal. The only code path that writes on the assistant's behalf.
 pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<ProposalView, AppError> {
     let pool = load(st).await?;
+    let tm = st.pool()?;
     let cost_sources = st.dcfc.ensure_schema(pool, st.cfg.no_migrate).await;
-    let mut tx = pool.begin().await?;
-    let p = store::lock_proposal(&mut tx, id).await?.ok_or_else(not_found)?;
+    // TeslaMate's tables and Aperture's: one transaction with a shared database, two otherwise
+    // (commit order per kind, see `commit_order` below).
+    let mut tx = Tx2::begin(tm, pool).await?;
+    let p = store::lock_proposal(tx.app(), id).await?.ok_or_else(not_found)?;
     if p.status != "pending" {
         return Err(conflict("proposal_not_pending", format!("the proposal is {}", p.status)));
     }
     if p.created_at + chrono::Duration::days(PROPOSAL_TTL_DAYS) < Utc::now() {
-        store::set_proposal_status(&mut tx, id, "expired", None, false).await?;
-        tx.commit().await?;
+        store::set_proposal_status(tx.app(), id, "expired", None, false).await?;
+        tx.commit(CommitOrder::TmFirst).await?;
         return Err(conflict("proposal_expired", "the proposal expired; ask again"));
     }
     let kind = Kind::parse(&p.kind).ok_or_else(bad_payload)?;
@@ -201,9 +205,9 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
         // Sent through the car-commands service (allowlist, rate limit, command audit log),
         // confirmed by the user's tap on Apply.
         let detail = send_car_command(st, pl, actor).await?;
-        store::set_proposal_status(&mut tx, id, "applied", None, true).await?;
-        store::audit(&mut tx, actor, "apply", Some(id), Some(&p.kind), Some(&p.summary), Some(&detail)).await?;
-        tx.commit().await?;
+        store::set_proposal_status(tx.app(), id, "applied", None, true).await?;
+        store::audit(tx.app(), actor, "apply", Some(id), Some(&p.kind), Some(&p.summary), Some(&detail)).await?;
+        tx.commit(CommitOrder::TmFirst).await?;
         tracing::info!(proposal = id, kind = %p.kind, "AI proposal applied");
         return Ok(store::get_proposal(pool, id).await?.ok_or_else(not_found)?.view());
     }
@@ -224,11 +228,11 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
         }
         let sv = serde_json::to_value(&s).map_err(|_| bad_payload())?;
         let dv = serde_json::to_value(&dep).map_err(|_| bad_payload())?;
-        st.kv.put_in(&mut tx, &SmartChargeSettings::key(car), &sv).await?;
-        st.kv.put_in(&mut tx, &DeparturePlan::key(car), &dv).await?;
-        store::set_proposal_status(&mut tx, id, "applied", None, true).await?;
-        store::audit(&mut tx, actor, "apply", Some(id), Some(&p.kind), Some(&p.summary), Some(&p.payload)).await?;
-        tx.commit().await?;
+        st.kv.put_in(tx.app(), &SmartChargeSettings::key(car), &sv).await?;
+        st.kv.put_in(tx.app(), &DeparturePlan::key(car), &dv).await?;
+        store::set_proposal_status(tx.app(), id, "applied", None, true).await?;
+        store::audit(tx.app(), actor, "apply", Some(id), Some(&p.kind), Some(&p.summary), Some(&p.payload)).await?;
+        tx.commit(CommitOrder::TmFirst).await?;
         st.kv.set_cached(&SmartChargeSettings::key(car), sv).await;
         st.kv.set_cached(&DeparturePlan::key(car), dv).await;
         tracing::info!(proposal = id, kind = %p.kind, "AI proposal applied");
@@ -236,6 +240,11 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
     }
     let mut cache_after_commit: Option<(String, Value)> = None;
     let mut wake_tariffs = false;
+    // With two databases, TeslaMate's change commits first unless it moves a value into
+    // Aperture's database (a geofence's flat price into `saved_flat`). A crash in between then
+    // leaves the change made and the proposal still pending: applying it again reports it
+    // stale (its `before` no longer matches), and it can be dismissed.
+    let mut order = CommitOrder::TmFirst;
     let undo: Value = match kind {
         Kind::ChargeCost => {
             let charge_id = pl["charge_id"].as_i64().ok_or_else(bad_payload)?;
@@ -245,40 +254,42 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
                 .bind(cost)
                 .bind(charge_id)
                 .bind(prev)
-                .execute(&mut *tx)
+                .execute(tx.tm())
                 .await?;
             if r.rows_affected() != 1 {
                 return Err(stale("the session's cost changed since the proposal"));
             }
             if cost_sources {
-                dcfc_store::set_manual_on(&mut tx, charge_id, cost).await?;
+                dcfc_store::set_manual_on(tx.app(), charge_id, cost).await?;
             }
             json!({"charge_id": charge_id, "restore": prev, "expect": cost, "restore_manual": before["cost_source"] == "manual"})
         }
         Kind::GeofenceCreate => {
             let input: GeofenceInput = serde_json::from_value(pl["input"].clone()).map_err(|_| bad_payload())?;
             input.validate().map_err(AppError::bad_request)?;
-            let new_id = geofences::create_in(&mut tx, &input).await?;
+            let new_id = geofences::create_in(tx.tm(), &input).await?;
             json!({"id": new_id, "expect": crate::ai::tools::geofence_fields(&input)})
         }
         Kind::GeofenceUpdate => {
             let gid = pl["id"].as_i64().ok_or_else(bad_payload)?;
             let input: GeofenceInput = serde_json::from_value(pl["input"].clone()).map_err(|_| bad_payload())?;
-            let cur = current_geofence(&mut tx, gid).await?.ok_or_else(|| stale("the geofence no longer exists"))?;
+            let cur = current_geofence(tx.tm(), gid).await?.ok_or_else(|| stale("the geofence no longer exists"))?;
             if !same_fields(&cur, &before, &GEOFENCE_KEYS) {
                 return Err(stale("the geofence changed since the proposal"));
             }
             input.validate().map_err(AppError::bad_request)?;
             geofences::update_in(&mut tx, gid, &input).await?;
+            order = geofences::UPDATE_COMMIT_ORDER;
             json!({"id": gid, "restore": cur, "expect": crate::ai::tools::geofence_fields(&input)})
         }
         Kind::GeofenceDelete => {
             let gid = pl["id"].as_i64().ok_or_else(bad_payload)?;
-            let cur = current_geofence(&mut tx, gid).await?.ok_or_else(|| stale("the geofence no longer exists"))?;
+            let cur = current_geofence(tx.tm(), gid).await?.ok_or_else(|| stale("the geofence no longer exists"))?;
             if !same_fields(&cur, &before, &GEOFENCE_KEYS) {
                 return Err(stale("the geofence changed since the proposal"));
             }
             geofences::delete_in(&mut tx, gid).await?;
+            order = geofences::DELETE_COMMIT_ORDER;
             json!({"restore": cur})
         }
         Kind::GeofenceSchedule => {
@@ -288,10 +299,14 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
             if !st.tariffs.ensure_schema(pool, st.cfg.no_migrate).await {
                 return Err(stale("time-of-use schedules are not available"));
             }
+            // Lock order: the geofence (TeslaMate's side), then its schedule row (Aperture's).
+            if geofences::input_for_update(tx.tm(), gid).await?.is_none() {
+                return Err(stale("the geofence no longer exists"));
+            }
             let cur: Option<(bool, Value)> =
                 sqlx::query_as("SELECT enabled, schedule FROM aperture.geofence_tariffs WHERE geofence_id = $1 FOR UPDATE")
                     .bind(gid)
-                    .fetch_optional(&mut *tx)
+                    .fetch_optional(tx.app())
                     .await?;
             let cur_schedule: Option<RateSchedule> = cur.as_ref().and_then(|c| serde_json::from_value(c.1.clone()).ok());
             let was: Option<RateSchedule> = serde_json::from_value(pl["before_schedule"].clone()).ok();
@@ -303,6 +318,7 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
                 return Err(stale("the geofence no longer exists"));
             }
             wake_tariffs = enabled;
+            order = tariff_store::set_commit_order(enabled);
             // Apply-only: no undo record.
             Value::Null
         }
@@ -311,6 +327,7 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
             if !cost_sources {
                 return Err(stale("the DCFC integration is not available"));
             }
+            order = dcfc_store::ACCEPT_COMMIT_ORDER;
             match dcfc_store::accept_in(&mut tx, charge_id).await? {
                 Ok(_) => {}
                 Err(ActionError::CostAlreadySet) => return Err(stale("the session has a cost now")),
@@ -328,14 +345,14 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
                 return Err(stale("the departure plan changed since the proposal"));
             }
             let v = serde_json::to_value(&plan).map_err(|_| bad_payload())?;
-            st.kv.put_in(&mut tx, &DeparturePlan::key(car), &v).await?;
+            st.kv.put_in(tx.app(), &DeparturePlan::key(car), &v).await?;
             cache_after_commit = Some((DeparturePlan::key(car), v.clone()));
             json!({"car_id": car, "restore": cur, "expect": plan})
         }
     };
-    store::set_proposal_status(&mut tx, id, "applied", (!undo.is_null()).then_some(&undo), true).await?;
-    store::audit(&mut tx, actor, "apply", Some(id), Some(&p.kind), Some(&p.summary), Some(&p.payload)).await?;
-    tx.commit().await?;
+    store::set_proposal_status(tx.app(), id, "applied", (!undo.is_null()).then_some(&undo), true).await?;
+    store::audit(tx.app(), actor, "apply", Some(id), Some(&p.kind), Some(&p.summary), Some(&p.payload)).await?;
+    tx.commit(order).await?;
     if let Some((k, v)) = cache_after_commit {
         st.kv.set_cached(&k, v).await;
     }
@@ -351,14 +368,17 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
 
 pub async fn undo(st: &AppState, id: &str, actor: Option<&str>) -> Result<ProposalView, AppError> {
     let pool = load(st).await?;
+    let tm = st.pool()?;
     let cost_sources = st.dcfc.ensure_schema(pool, st.cfg.no_migrate).await;
-    let mut tx = pool.begin().await?;
-    let p = store::lock_proposal(&mut tx, id).await?.ok_or_else(not_found)?;
+    let mut tx = Tx2::begin(tm, pool).await?;
+    let p = store::lock_proposal(tx.app(), id).await?.ok_or_else(not_found)?;
     let (true, Some(u)) = (p.status == "applied", p.undo.clone()) else {
         return Err(conflict("not_undoable", format!("the proposal is {}", p.status)));
     };
     let kind = Kind::parse(&p.kind).ok_or_else(bad_payload)?;
     let mut cache_after_commit: Option<(String, Value)> = None;
+    // As in `apply`: TeslaMate's side first unless a value moves into Aperture's database.
+    let mut order = CommitOrder::TmFirst;
     match kind {
         Kind::CarCommand => return Err(conflict("not_undoable", "car commands cannot be undone")),
         Kind::GeofenceSchedule => return Err(conflict("not_undoable", "schedule proposals are apply-only")),
@@ -370,38 +390,41 @@ pub async fn undo(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propos
                 .bind(restore)
                 .bind(charge_id)
                 .bind(u["expect"].as_f64())
-                .execute(&mut *tx)
+                .execute(tx.tm())
                 .await?;
             if r.rows_affected() != 1 {
                 return Err(stale("the session's cost was changed after applying"));
             }
             if cost_sources {
                 let manual = if u["restore_manual"] == true { restore } else { None };
-                dcfc_store::set_manual_on(&mut tx, charge_id, manual).await?;
+                dcfc_store::set_manual_on(tx.app(), charge_id, manual).await?;
             }
         }
         Kind::GeofenceCreate => {
             let gid = u["id"].as_i64().ok_or_else(bad_payload)?;
-            let cur = current_geofence(&mut tx, gid).await?.ok_or_else(|| stale("the geofence no longer exists"))?;
+            let cur = current_geofence(tx.tm(), gid).await?.ok_or_else(|| stale("the geofence no longer exists"))?;
             if !same_fields(&cur, &u["expect"], &GEOFENCE_KEYS) {
                 return Err(stale("the geofence was edited after applying"));
             }
             geofences::delete_in(&mut tx, gid).await?;
+            order = geofences::DELETE_COMMIT_ORDER;
         }
         Kind::GeofenceUpdate => {
             let gid = u["id"].as_i64().ok_or_else(bad_payload)?;
-            let cur = current_geofence(&mut tx, gid).await?.ok_or_else(|| stale("the geofence no longer exists"))?;
+            let cur = current_geofence(tx.tm(), gid).await?.ok_or_else(|| stale("the geofence no longer exists"))?;
             if !same_fields(&cur, &u["expect"], &GEOFENCE_KEYS) {
                 return Err(stale("the geofence was edited after applying"));
             }
             geofences::update_in(&mut tx, gid, &fields_to_input(&u["restore"])?).await?;
+            order = geofences::UPDATE_COMMIT_ORDER;
         }
         Kind::GeofenceDelete => {
             let input = fields_to_input(&u["restore"])?;
-            geofences::create_in(&mut tx, &input).await?;
+            geofences::create_in(tx.tm(), &input).await?;
         }
         Kind::DcfcAccept => {
             let charge_id = u["charge_id"].as_i64().ok_or_else(bad_payload)?;
+            order = dcfc_store::UNDO_COMMIT_ORDER;
             match dcfc_store::undo_in(&mut tx, charge_id).await? {
                 Ok(()) => {}
                 Err(ActionError::CostChanged) => return Err(stale("the session's cost was changed after applying")),
@@ -416,13 +439,13 @@ pub async fn undo(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propos
                 return Err(stale("the departure plan was edited after applying"));
             }
             let v = serde_json::to_value(&restore).map_err(|_| bad_payload())?;
-            st.kv.put_in(&mut tx, &DeparturePlan::key(car), &v).await?;
+            st.kv.put_in(tx.app(), &DeparturePlan::key(car), &v).await?;
             cache_after_commit = Some((DeparturePlan::key(car), v));
         }
     }
-    store::set_proposal_status(&mut tx, id, "undone", None, false).await?;
-    store::audit(&mut tx, actor, "undo", Some(id), Some(&p.kind), Some(&p.summary), None).await?;
-    tx.commit().await?;
+    store::set_proposal_status(tx.app(), id, "undone", None, false).await?;
+    store::audit(tx.app(), actor, "undo", Some(id), Some(&p.kind), Some(&p.summary), None).await?;
+    tx.commit(order).await?;
     if let Some((k, v)) = cache_after_commit {
         st.kv.set_cached(&k, v).await;
     }
@@ -480,7 +503,7 @@ fn fields_to_input(v: &Value) -> Result<GeofenceInput, AppError> {
 
 pub async fn dismiss(st: &AppState, id: &str, actor: Option<&str>) -> Result<ProposalView, AppError> {
     let pool = load(st).await?;
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.pg().begin().await?;
     let p = store::lock_proposal(&mut tx, id).await?.ok_or_else(not_found)?;
     if p.status != "pending" {
         return Err(conflict("proposal_not_pending", format!("the proposal is {}", p.status)));

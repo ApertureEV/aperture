@@ -21,14 +21,12 @@ const DDL: &[&str] = &[
         PRIMARY KEY (day, currency))",
 ];
 
-pub async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
-    for q in DDL {
-        sqlx::query(*q).execute(pool).await?;
-    }
+pub async fn ensure_schema(pool: &crate::appdb::AppDb) -> Result<(), sqlx::Error> {
+    crate::db::run_ddl(pool.pg(), DDL).await?;
     Ok(())
 }
 
-pub async fn upsert_prices(pool: &PgPool, area: EiaArea, grade: FuelGrade, rows: &[(NaiveDate, f64)]) -> Result<(), sqlx::Error> {
+pub async fn upsert_prices(pool: &crate::appdb::AppDb, area: EiaArea, grade: FuelGrade, rows: &[(NaiveDate, f64)]) -> Result<(), sqlx::Error> {
     if rows.is_empty() {
         return Ok(());
     }
@@ -43,13 +41,13 @@ pub async fn upsert_prices(pool: &PgPool, area: EiaArea, grade: FuelGrade, rows:
     .bind(grade.as_str())
     .bind(&weeks)
     .bind(&values)
-    .execute(pool)
+    .execute(pool.pg())
     .await?;
     Ok(())
 }
 
 /// Weekly prices (USD/gal) with `week >= from` (all when `None`), oldest first.
-pub async fn prices(pool: &PgPool, area: EiaArea, grade: FuelGrade, from: Option<NaiveDate>) -> Result<Vec<(NaiveDate, f64)>, sqlx::Error> {
+pub async fn prices(pool: &crate::appdb::AppDb, area: EiaArea, grade: FuelGrade, from: Option<NaiveDate>) -> Result<Vec<(NaiveDate, f64)>, sqlx::Error> {
     sqlx::query_as(
         "SELECT week, usd_per_gal FROM aperture.fuel_prices \
          WHERE area = $1 AND grade = $2 AND ($3::date IS NULL OR week >= $3) ORDER BY week",
@@ -57,29 +55,29 @@ pub async fn prices(pool: &PgPool, area: EiaArea, grade: FuelGrade, from: Option
     .bind(area.code())
     .bind(grade.as_str())
     .bind(from)
-    .fetch_all(pool)
+    .fetch_all(pool.pg())
     .await
 }
 
 /// Cached weeks: (count, oldest, newest (week, price)).
-pub async fn price_stats(pool: &PgPool, area: EiaArea, grade: FuelGrade) -> Result<(i64, Option<NaiveDate>, Option<(NaiveDate, f64)>), sqlx::Error> {
+pub async fn price_stats(pool: &crate::appdb::AppDb, area: EiaArea, grade: FuelGrade) -> Result<(i64, Option<NaiveDate>, Option<(NaiveDate, f64)>), sqlx::Error> {
     let (n, first): (i64, Option<NaiveDate>) =
         sqlx::query_as("SELECT count(*), min(week) FROM aperture.fuel_prices WHERE area = $1 AND grade = $2")
             .bind(area.code())
             .bind(grade.as_str())
-            .fetch_one(pool)
+            .fetch_one(pool.pg())
             .await?;
     let latest: Option<(NaiveDate, f64)> = sqlx::query_as(
         "SELECT week, usd_per_gal FROM aperture.fuel_prices WHERE area = $1 AND grade = $2 ORDER BY week DESC LIMIT 1",
     )
     .bind(area.code())
     .bind(grade.as_str())
-    .fetch_optional(pool)
+    .fetch_optional(pool.pg())
     .await?;
     Ok((n, first, latest))
 }
 
-pub async fn upsert_fx(pool: &PgPool, rates: &[EcbRate]) -> Result<(), sqlx::Error> {
+pub async fn upsert_fx(pool: &crate::appdb::AppDb, rates: &[EcbRate]) -> Result<(), sqlx::Error> {
     for chunk in rates.chunks(5000) {
         let days: Vec<NaiveDate> = chunk.iter().map(|r| r.day).collect();
         let cur: Vec<String> = chunk.iter().map(|r| r.currency.clone()).collect();
@@ -92,14 +90,14 @@ pub async fn upsert_fx(pool: &PgPool, rates: &[EcbRate]) -> Result<(), sqlx::Err
         .bind(&days)
         .bind(&cur)
         .bind(&val)
-        .execute(pool)
+        .execute(pool.pg())
         .await?;
     }
     Ok(())
 }
 
 /// 1 USD in `currency` per ECB day with `day >= from` (all when `None`), oldest first.
-pub async fn usd_series(pool: &PgPool, currency: &str, from: Option<NaiveDate>) -> Result<Vec<(NaiveDate, f64)>, sqlx::Error> {
+pub async fn usd_series(pool: &crate::appdb::AppDb, currency: &str, from: Option<NaiveDate>) -> Result<Vec<(NaiveDate, f64)>, sqlx::Error> {
     sqlx::query_as(
         "SELECT u.day, (CASE WHEN $1 = 'EUR' THEN 1.0::float8 ELSE c.per_eur END) / u.per_eur \
          FROM aperture.fx_rates u LEFT JOIN aperture.fx_rates c ON c.day = u.day AND c.currency = $1 \
@@ -108,13 +106,13 @@ pub async fn usd_series(pool: &PgPool, currency: &str, from: Option<NaiveDate>) 
     )
     .bind(currency)
     .bind(from)
-    .fetch_all(pool)
+    .fetch_all(pool.pg())
     .await
 }
 
 /// Cached ECB days (USD rows): (oldest, newest).
-pub async fn fx_span(pool: &PgPool) -> Result<(Option<NaiveDate>, Option<NaiveDate>), sqlx::Error> {
-    sqlx::query_as("SELECT min(day), max(day) FROM aperture.fx_rates WHERE currency = 'USD'").fetch_one(pool).await
+pub async fn fx_span(pool: &crate::appdb::AppDb) -> Result<(Option<NaiveDate>, Option<NaiveDate>), sqlx::Error> {
+    sqlx::query_as("SELECT min(day), max(day) FROM aperture.fx_rates WHERE currency = 'USD'").fetch_one(pool.pg()).await
 }
 
 /// Day of the first drive in TeslaMate (any car), for history backfill.

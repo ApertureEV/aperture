@@ -117,8 +117,12 @@ async fn state(pool: Option<PgPool>, dir: &Path, eia: &str, ecb: &str, env: &[(&
     m.insert("APERTURE_STATE_DIR".into(), dir.display().to_string());
     let _key = common::with_master_key(&mut m, dir);
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
-    // App settings in memory only; the fuel caches go to the test database.
-    AppState::new(cfg, pool, Arc::new(LiveHub::new()), KvStore::memory_only()).with_fuel_base_urls(eia, ecb)
+    // App settings in memory only; the fuel caches go to Aperture's test database.
+    let own = match &pool {
+        Some(p) => Some(common::app_db(p).await),
+        None => None,
+    };
+    AppState::with_app_db(cfg, pool, own, Arc::new(LiveHub::new()), KvStore::memory_only()).with_fuel_base_urls(eia, ecb)
 }
 
 async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value, String) {
@@ -144,9 +148,10 @@ async fn put_settings(app: &Router, body: Value) -> Value {
 }
 
 async fn reset(pool: &PgPool) {
-    fuel::store::ensure_schema(pool).await.unwrap();
-    sqlx::query("DELETE FROM aperture.fuel_prices").execute(pool).await.unwrap();
-    sqlx::query("DELETE FROM aperture.fx_rates").execute(pool).await.unwrap();
+    let own = common::app_db(pool).await;
+    fuel::store::ensure_schema(&own).await.unwrap();
+    sqlx::query("DELETE FROM aperture.fuel_prices").execute(own.pg()).await.unwrap();
+    sqlx::query("DELETE FROM aperture.fx_rates").execute(own.pg()).await.unwrap();
 }
 
 fn f(v: &Value) -> f64 {
@@ -250,6 +255,7 @@ async fn eia_and_ecb_sync_and_savings() {
     let dir = tempfile::tempdir().unwrap();
     common::write_legacy(dir.path(), &format!("APERTURE_EIA_API_KEY={WRONG_KEY}\n"));
     let st = state(Some(pool.clone()), dir.path(), &eia_base, &ecb_base, &[]).await;
+    let own = st.app_db.clone().unwrap();
     let app = build_router(st.clone());
 
     // A rejected key: reported without the key, nothing cached.
@@ -277,7 +283,7 @@ async fn eia_and_ecb_sync_and_savings() {
     let calls = m.eia_calls.load(Ordering::SeqCst);
     fuel::sync_once(&st, false).await.unwrap();
     assert_eq!(m.eia_calls.load(Ordering::SeqCst), calls);
-    let premium = fuel::store::prices(&pool, fuel::eia::EiaArea::Us, fuel::classes::FuelGrade::Premium, None).await.unwrap();
+    let premium = fuel::store::prices(&own, fuel::eia::EiaArea::Us, fuel::classes::FuelGrade::Premium, None).await.unwrap();
     assert_eq!(premium.last().unwrap().1, 3.812);
 
     // USD savings with weekly prices: every drive is priced with the EIA price of its week or "My price".
@@ -301,24 +307,24 @@ async fn eia_and_ecb_sync_and_savings() {
     assert!((f(&v["ecb"]["latest"]["rate"]) - 1.0 / 1.0563).abs() < 1e-9);
     let (_, d, _) = call(&app, Method::GET, "/api/v1/integrations/dcfc", None).await;
     assert_eq!((d["auto_available"].as_bool(), d["fx_enabled"].as_bool()), (Some(true), Some(true)));
-    let series = fuel::store::usd_series(&pool, "GBP", None).await.unwrap();
+    let series = fuel::store::usd_series(&own, "GBP", None).await.unwrap();
     assert!((series.last().unwrap().1 - 0.8341 / 1.0563).abs() < 1e-9);
 
     // EUR savings: EIA weeks converted with that day's ECB rate.
-    sqlx::query("DELETE FROM aperture.fuel_prices").execute(&pool).await.unwrap();
-    sqlx::query("DELETE FROM aperture.fx_rates").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM aperture.fuel_prices").execute(own.pg()).await.unwrap();
+    sqlx::query("DELETE FROM aperture.fx_rates").execute(own.pg()).await.unwrap();
     sqlx::query(
         "INSERT INTO aperture.fuel_prices (area, grade, week, usd_per_gal) \
          SELECT 'NUS', 'regular', d::date, 3.785411784 FROM generate_series('2020-01-06'::date, '2027-12-27'::date, '7 days') d",
     )
-    .execute(&pool)
+    .execute(own.pg())
     .await
     .unwrap();
     sqlx::query(
         "INSERT INTO aperture.fx_rates (day, currency, per_eur) \
          SELECT d::date, 'USD', 2.0 FROM generate_series('2020-01-01'::date, '2027-12-31'::date, '1 day') d",
     )
-    .execute(&pool)
+    .execute(own.pg())
     .await
     .unwrap();
     let (_, sv, _) = call(&app, Method::GET, "/api/v1/cars/1/insights/savings", None).await;

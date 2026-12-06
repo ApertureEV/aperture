@@ -4,6 +4,8 @@
 //! with charge 6 (Sun 2026-11-22 20:00–23:00 PST, 11 kW) and charge 7
 //! (Tue 2026-11-24 18:00–20:00 PST); geofence 3 holds the free Supercharger session.
 
+mod common;
+
 use std::{collections::HashMap, sync::Arc};
 
 use aperture::{
@@ -42,9 +44,19 @@ async fn app(pool: PgPool) -> (Router, AppState) {
     let m: HashMap<String, String> =
         [("APERTURE_AUTH", "none"), ("APERTURE_TILES_DIR", "/nonexistent-aperture-tiles")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
-    let kv = KvStore::init(Some(pool.clone()), false).await;
-    let st = AppState::new(cfg, Some(pool), Arc::new(LiveHub::new()), kv);
+    let own = common::app_db(&pool).await;
+    let kv = KvStore::init(Some(own.clone()), false).await;
+    let st = AppState::with_app_db(cfg, Some(pool), Some(own), Arc::new(LiveHub::new()), kv);
     (build_router(st.clone()), st)
+}
+
+/// Aperture's own database of the test app.
+fn own(st: &AppState) -> &PgPool {
+    st.app_db.as_ref().unwrap().pg()
+}
+
+fn app_db(st: &AppState) -> &aperture::appdb::AppDb {
+    st.app_db.as_ref().unwrap()
 }
 
 macro_rules! setup {
@@ -180,11 +192,11 @@ async fn schedule_enable_price_and_restore() {
     // background job: only sessions that end after the schedule was enabled
     sqlx::query("UPDATE charging_processes SET cost = NULL WHERE id = $1").bind(SUNDAY as i32).execute(&pool).await.unwrap();
     let rk = aperture::db::range_kind(&pool).await.unwrap();
-    assert_eq!(aperture::tariff::store::price_pending(&pool, rk).await.unwrap(), 0);
-    sqlx::query("UPDATE aperture.geofence_tariffs SET enabled_at = '2026-11-01T00:00:00Z' WHERE geofence_id = 5").execute(&pool).await.unwrap();
-    assert_eq!(aperture::tariff::store::price_pending(&pool, rk).await.unwrap(), 1);
+    assert_eq!(aperture::tariff::store::price_pending(&pool, app_db(&st), rk).await.unwrap(), 0);
+    sqlx::query("UPDATE aperture.geofence_tariffs SET enabled_at = '2026-11-01T00:00:00Z' WHERE geofence_id = 5").execute(own(&st)).await.unwrap();
+    assert_eq!(aperture::tariff::store::price_pending(&pool, app_db(&st), rk).await.unwrap(), 1);
     assert_eq!(cost(&pool, SUNDAY).await, Some(6.82));
-    assert_eq!(aperture::tariff::store::price_pending(&pool, rk).await.unwrap(), 0, "never overwrites");
+    assert_eq!(aperture::tariff::store::price_pending(&pool, app_db(&st), rk).await.unwrap(), 0, "never overwrites");
 
     // a geofence PUT while enabled keeps flat prices aside
     let put = json!({"name": "Demo Garage", "latitude": 37.7764, "longitude": -122.4346, "radius": 50,
@@ -233,15 +245,15 @@ async fn schedule_enable_price_and_restore() {
     assert_eq!(flat(&pool, 3).await.1, Some(0.48));
 
     // DCFC Tracker skips scheduled geofences (whose flat price is cleared)
-    assert!(st.dcfc.ensure_schema(&pool, false).await);
-    let dcfc_candidate = || async { aperture::dcfc::store::candidates(&pool, false, 10, Some(3)).await.unwrap().len() };
+    assert!(st.dcfc.ensure_schema(app_db(&st), false).await);
+    let dcfc_candidate = || async { aperture::dcfc::store::candidates(&pool, app_db(&st), false, 10, Some(3)).await.unwrap().len() };
     assert_eq!(dcfc_candidate().await, 0, "priced geofence");
     ok(&app, Method::PUT, "/api/v1/geofences/4/tariff", Some(json!({"enabled": true, "schedule": free_weekends()}))).await;
     assert_eq!(flat(&pool, 4).await.1, None);
     assert_eq!(dcfc_candidate().await, 0, "scheduled geofence");
-    sqlx::query("UPDATE aperture.geofence_tariffs SET enabled = false WHERE geofence_id = 4").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE aperture.geofence_tariffs SET enabled = false WHERE geofence_id = 4").execute(own(&st)).await.unwrap();
     assert_eq!(dcfc_candidate().await, 1, "same geofence without schedule or price");
-    sqlx::query("UPDATE aperture.geofence_tariffs SET enabled = true WHERE geofence_id = 4").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE aperture.geofence_tariffs SET enabled = true WHERE geofence_id = 4").execute(own(&st)).await.unwrap();
     ok(&app, Method::DELETE, "/api/v1/geofences/4/tariff", None).await;
     assert_eq!(flat(&pool, 4).await, ("per_minute".into(), Some(0.26), Some(1.0)));
 
@@ -254,19 +266,19 @@ async fn schedule_enable_price_and_restore() {
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("DELETE FROM aperture.cost_sources WHERE charge_id IN (6, 7)").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM aperture.cost_sources WHERE charge_id IN (6, 7)").execute(own(&st)).await.unwrap();
 }
 
 #[tokio::test]
 async fn deleting_a_geofence_deletes_its_schedule() {
-    let (app, _st, pool, _g) = setup!();
+    let (app, st, _pool, _g) = setup!();
     let g = ok(&app, Method::POST, "/api/v1/geofences", Some(json!({"name": "Temp", "latitude": 37.80, "longitude": -122.41,
         "radius": 40, "billing_type": "per_minute", "cost_per_unit": 0.2, "session_fee": null}))).await;
     let id = g["id"].as_i64().unwrap();
     ok(&app, Method::PUT, &format!("/api/v1/geofences/{id}/tariff"), Some(json!({"enabled": true, "schedule": free_weekends()}))).await;
     let (s, _) = call(&app, Method::DELETE, &format!("/api/v1/geofences/{id}"), None).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.geofence_tariffs WHERE geofence_id = $1").bind(id).fetch_one(&pool).await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.geofence_tariffs WHERE geofence_id = $1").bind(id).fetch_one(own(&st)).await.unwrap();
     assert_eq!(n, 0);
 }
 

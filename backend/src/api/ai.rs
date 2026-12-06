@@ -81,7 +81,7 @@ async fn view(st: &AppState) -> ApiResult<AiView> {
     let s = AiSettings::load(&st.kv).await;
     let secrets = st.secrets.clone();
     let writable = tokio::task::spawn_blocking(move || secrets.is_writable()).await.unwrap_or(false);
-    let usage = match &st.db {
+    let usage = match &st.app_db {
         Some(pool) if st.ai.ensure_schema(pool, st.cfg.no_migrate).await => {
             store::month_usage(pool, s.monthly_cap_usd).await.unwrap_or_default()
         }
@@ -175,8 +175,8 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<AiSett
 
 // ------------------------------------------------------------ chat
 
-async fn ready(st: &AppState) -> ApiResult<&sqlx::PgPool> {
-    let pool = st.pool()?;
+async fn ready(st: &AppState) -> ApiResult<&crate::appdb::AppDb> {
+    let pool = st.app_pool()?;
     if !st.ai.ensure_schema(pool, st.cfg.no_migrate).await {
         return Err(AppError::new(StatusCode::SERVICE_UNAVAILABLE, "ai_storage_unavailable", "AI tables are not available"));
     }

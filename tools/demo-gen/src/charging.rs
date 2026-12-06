@@ -1,4 +1,6 @@
-//! Charging sessions: AC Level 2 (home 48 A, campus ~6.6 kW) and DC Supercharging (V3 curve).
+//! Charging sessions: AC Level 2 (home 48 A, campus ~6.6 kW), DC Supercharging (V3 curve) and
+//! non-Tesla DC fast charging over CCS (the Model 3's CCS adapter: lower peak, earlier taper,
+//! slower handshake and the odd dropout).
 //!
 //! The battery-side energy is integrated per step (AC 30 s, DC 10 s) and stops
 //! exactly at the target energy. `energy_used` is what the car measures at its
@@ -16,6 +18,15 @@ pub enum Charger {
     HomeL2,
     Campus { kw: f64 },
     Supercharger,
+    /// Non-Tesla DC (EVgo, Electrify America, …) through the CCS adapter; `site_max_kw` is the
+    /// car's peak at that site.
+    Ccs,
+}
+
+impl Charger {
+    pub fn is_dc(self) -> bool {
+        matches!(self, Charger::Supercharger | Charger::Ccs)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -63,7 +74,19 @@ fn ac_nominal(kind: Charger) -> (f64, f64) {
     match kind {
         Charger::HomeL2 => (240.0, 48.0),
         Charger::Campus { kw } => (208.0, (kw * 1000.0 / 208.0).round()),
-        Charger::Supercharger => unreachable!(),
+        Charger::Supercharger | Charger::Ccs => unreachable!(),
+    }
+}
+
+/// Battery-side DC power at a SoC (0..1) before the ramp.
+fn dc_kw(p: &ChargeParams, soc: f64, derate: f64) -> f64 {
+    let cap = p.site_max_kw.unwrap_or(f64::MAX);
+    let base = p.veh.sc_power(soc * 100.0) * derate;
+    match p.kind {
+        // no V3 handshake or Supercharger-specific pack conditioning: a little lower, and a
+        // harder taper above ~60 %
+        Charger::Ccs => (base * 0.92 * if soc > 0.6 { 1.0 - (soc - 0.6) * 0.8 } else { 1.0 }).min(cap),
+        _ => base.min(cap),
     }
 }
 
@@ -80,7 +103,7 @@ fn ttf(p: &ChargeParams, e: f64, derate: f64) -> f64 {
         let de = step.min(p.e_target - x);
         let soc = x / p.capacity;
         let kw = match p.kind {
-            Charger::Supercharger => (p.veh.sc_power(soc * 100.0) * derate).min(p.site_max_kw.unwrap_or(f64::MAX)),
+            Charger::Supercharger | Charger::Ccs => dc_kw(p, soc, derate),
             k => {
                 let (v, i) = ac_nominal(k);
                 (AC_EFF * v * ac_current(i, soc) / 1000.0 - AC_OVERHEAD_KW).max(0.5)
@@ -93,14 +116,27 @@ fn ttf(p: &ChargeParams, e: f64, derate: f64) -> f64 {
 }
 
 pub fn simulate(p: &ChargeParams, rng: &mut Rng) -> ChargeTrace {
-    let dc = p.kind == Charger::Supercharger;
+    let dc = p.kind.is_dc();
+    let ccs = p.kind == Charger::Ccs;
     let dt = if dc { 10 } else { 30 };
     let sample_every = if dc { 30 } else { 60 };
-    let derate = if dc {
+    let derate = if ccs {
+        // shared cabinets (paired stalls) and warm/cold packs: more spread than V3
+        if rng.chance(0.2) { rng.range(0.6, 0.8) } else { rng.range(0.88, 1.0) }
+    } else if dc {
         if rng.chance(0.15) { rng.range(0.6, 0.78) } else { rng.range(0.9, 1.0) }
     } else {
         1.0
     };
+    // CCS: a slower handshake/ramp, and now and then a dropout (the session re-negotiates)
+    let ramp_s = if ccs { rng.range(90.0, 150.0) } else if dc { 60.0 } else { 45.0 };
+    let hiccup = if ccs && rng.chance(0.25) {
+        let a = p.start + rng.int(150, 900);
+        Some((a, a + rng.int(40, 110)))
+    } else {
+        None
+    };
+    let mut ramp_t0 = p.start;
     let (v_nom, i_nom) = if dc { (0.0, 0.0) } else { ac_nominal(p.kind) };
     let mut v_off = rng.normal(0.0, 1.2);
     let mut t = p.start;
@@ -119,9 +155,15 @@ pub fn simulate(p: &ChargeParams, rng: &mut Rng) -> ChargeTrace {
     let mut step_i = 0;
     loop {
         let soc = e / p.capacity;
-        let ramp = ((step_i + 1) as f64 * dt as f64 / if dc { 60.0 } else { 45.0 }).min(1.0);
+        let paused = hiccup.is_some_and(|(a, b)| t >= a && t < b);
+        if let Some((_, b)) = hiccup
+            && paused
+        {
+            ramp_t0 = b;
+        }
+        let ramp = if paused { 0.0 } else { ((t - ramp_t0 + dt) as f64 / ramp_s).clamp(0.0, 1.0) };
         let (bkw, ikw, v, i) = if dc {
-            let b = (p.veh.sc_power(soc * 100.0) * derate).min(p.site_max_kw.unwrap_or(f64::MAX)) * ramp;
+            let b = dc_kw(p, soc, derate) * ramp;
             let v = 340.0 + 60.0 * soc + rng.normal(0.0, 0.8);
             let inp = b / DC_IN_EFF;
             (b, inp, v, inp * 1000.0 / v)
@@ -227,5 +269,24 @@ mod tests {
         let mins = tr.end_t as f64 / 60.0;
         assert!((18.0..50.0).contains(&mins), "{mins}");
         assert!(tr.used > tr.added);
+    }
+
+    #[test]
+    fn ccs_adapter_is_capped_and_slower_than_v3() {
+        let v = veh();
+        let temp = |_t: i64| 20.0;
+        let mk = |kind, cap| ChargeParams { veh: &v, kind, start: 0, stop_by: None, site_max_kw: cap, e_start: 10.0, e_target: 55.0, capacity: 71.0, temp_at: &temp };
+        for seed in 0..20 {
+            let ccs = simulate(&mk(Charger::Ccs, Some(170.0)), &mut Rng::new(seed));
+            let sc = simulate(&mk(Charger::Supercharger, None), &mut Rng::new(seed));
+            assert!(ccs.complete && (ccs.added - 45.0).abs() < 1e-9);
+            assert!(ccs.samples.iter().all(|s| s.batt_kw <= 170.0 + 1e-9), "seed {seed}: over the CCS cap");
+            assert!(ccs.end_t > sc.end_t, "seed {seed}: CCS should be slower than V3");
+            let eff = ccs.added / ccs.used;
+            assert!((0.95..0.98).contains(&eff), "{eff}");
+            for w in ccs.samples.windows(2) {
+                assert!(w[1].ttf_h <= w[0].ttf_h + 1e-9);
+            }
+        }
     }
 }

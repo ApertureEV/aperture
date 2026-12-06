@@ -34,6 +34,11 @@ export function AnimatedTabs<T extends string>({
       const el = r.querySelector<HTMLElement>(`[data-value="${CSS.escape(value)}"]`)
       if (!el) return
       const props = { x: el.offsetLeft, width: el.offsetWidth, opacity: 1 }
+      // A strip wider than the screen scrolls inside itself: keep the active tab in view (never scrolls the page).
+      if (r.scrollWidth > r.clientWidth) {
+        const left = el.offsetLeft - (r.clientWidth - el.offsetWidth) / 2
+        if (typeof r.scrollTo === 'function') r.scrollTo({ left, behavior: animate && !reduced ? 'smooth' : 'auto' })
+      }
       if (!animate || reduced) gsap.set(p, props)
       else gsap.to(p, { ...props, duration: 0.3, ease: 'power2.out' })
     }

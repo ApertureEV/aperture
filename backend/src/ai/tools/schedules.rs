@@ -42,12 +42,12 @@ pub fn week_text(s: &RateSchedule, currency: &str) -> String {
     format!("{}, {} otherwise", parts.join(", "), rate_text(*main, currency))
 }
 
-async fn tables(ctx: &ToolCtx) -> Result<&sqlx::PgPool, ToolError> {
-    let pool = ctx.pool()?;
-    if !ctx.st.tariffs.ensure_schema(pool, ctx.st.cfg.no_migrate).await {
+async fn tables(ctx: &ToolCtx) -> Result<(&sqlx::PgPool, &crate::appdb::AppDb), ToolError> {
+    let (pool, app) = (ctx.pool()?, ctx.app_pool()?);
+    if !ctx.st.tariffs.ensure_schema(app, ctx.st.cfg.no_migrate).await {
         return Err(ToolError::Failed("time-of-use schedules are not available".into()));
     }
-    Ok(pool)
+    Ok((pool, app))
 }
 
 // ------------------------------------------------------------ read
@@ -73,8 +73,8 @@ tool!(
 
 async fn get_schedules(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> {
     let i: GetIn = parse(input)?;
-    let pool = tables(ctx).await?;
-    let mut list = geofences::list(pool).await?;
+    let (pool, app) = tables(ctx).await?;
+    let mut list = geofences::list(pool, app).await?;
     if let Some(id) = i.geofence_id {
         list.retain(|g| g.id == id);
         if list.is_empty() {
@@ -206,9 +206,9 @@ fn hhmm(m: u16) -> String {
 
 async fn propose(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> {
     let i: ProposeIn = parse(input)?;
-    let pool = tables(ctx).await?;
-    let g = geofences::get(pool, i.geofence_id).await?.ok_or_else(|| ToolError::NotFound(format!("geofence {}", i.geofence_id)))?;
-    let cur = tariff_store::get(pool, g.id).await?;
+    let (pool, app) = tables(ctx).await?;
+    let g = geofences::get(pool, app, i.geofence_id).await?.ok_or_else(|| ToolError::NotFound(format!("geofence {}", i.geofence_id)))?;
+    let cur = tariff_store::get(app, g.id).await?;
     let schedule = match (i.schedule, &cur) {
         (Some(s), _) => s,
         (None, Some(c)) => c.schedule.clone(),

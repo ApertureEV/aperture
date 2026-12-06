@@ -31,7 +31,7 @@ function EnergyPage() {
 
   return (
     <Reveal className="space-y-12" deps={[carId]}>
-      <div className="flex justify-end" data-reveal data-noprint>
+      <div className="flex md:justify-end" data-reveal data-noprint>
         <PresetTabs value={preset} onChange={setPreset} />
       </div>
 
@@ -43,7 +43,7 @@ function EnergyPage() {
           </Card>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-5 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
               <StatTile label="Range lost per day" loading={vampire.isLoading} value={v?.totals.per_day_km != null ? distance(v.totals.per_day_km, units.length) : null} format={(x) => num(x, 1)} unit={distanceLabel(units.length)} />
               <StatTile label="Battery per day" loading={vampire.isLoading} value={v?.totals.per_day_pct} format={(x) => num(x, 2)} unit="%" />
               <StatTile label="Energy per day" loading={vampire.isLoading} value={v?.totals.per_day_kwh} format={(x) => num(x, 2)} unit="kWh" sub={v ? `${num(v.totals.energy_kwh, 1)} kWh in total` : undefined} />

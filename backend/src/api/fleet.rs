@@ -266,7 +266,7 @@ pub struct Sessions {
 #[utoipa::path(get, path = "/api/v1/integrations/tesla/sessions", tag = "tesla", params(SessionsQuery), responses((status = 200, description = "Sessions", body = Sessions)))]
 pub async fn sessions(State(st): State<AppState>, ApiQuery(q): ApiQuery<SessionsQuery>) -> ApiResult<Json<Sessions>> {
     let limit = q.limit.unwrap_or(50);
-    let pool = st.pool()?;
+    let pool = st.app_pool()?;
     if !st.fleet.ensure_schema(pool, st.cfg.no_migrate).await {
         return Ok(Json(Sessions { items: vec![] }));
     }

@@ -14,6 +14,21 @@ use serde_json::Value;
 use sqlx::PgPool;
 use tokio::sync::RwLock;
 
+use crate::appdb::AppDb;
+
+const DDL: &[&str] =
+    &["CREATE SCHEMA IF NOT EXISTS aperture", "CREATE TABLE IF NOT EXISTS aperture.settings (key text PRIMARY KEY, value jsonb NOT NULL)"];
+
+async fn ddl(pool: &PgPool) -> Result<(), sqlx::Error> {
+    crate::db::run_ddl(pool, DDL).await?;
+    Ok(())
+}
+
+/// Creates `aperture.settings` in Aperture's database.
+pub async fn ensure_schema(app: &AppDb) -> Result<(), sqlx::Error> {
+    ddl(app.pg()).await
+}
+
 pub struct KvStore {
     pool: Option<PgPool>,
     persistent: AtomicBool,
@@ -25,8 +40,9 @@ impl KvStore {
         Self { pool: None, persistent: AtomicBool::new(false), memory: RwLock::new(HashMap::new()) }
     }
 
-    /// Creates the schema (unless `no_migrate`) and loads existing values.
-    pub async fn init(pool: Option<PgPool>, no_migrate: bool) -> Self {
+    /// Creates the schema (unless `no_migrate`) and loads existing values from Aperture's database.
+    pub async fn init(app: Option<AppDb>, no_migrate: bool) -> Self {
+        let pool = app.as_ref().map(|a| a.pg().clone());
         let store = Self { pool: pool.clone(), persistent: AtomicBool::new(false), memory: RwLock::new(HashMap::new()) };
         let Some(pool) = pool else {
             tracing::warn!("no database configured; Aperture settings are kept in memory only");
@@ -36,16 +52,7 @@ impl KvStore {
             tracing::warn!("APERTURE_NO_MIGRATE set; Aperture settings are kept in memory only");
             return store;
         }
-        let ddl = async {
-            sqlx::query("CREATE SCHEMA IF NOT EXISTS aperture").execute(&pool).await?;
-            sqlx::query(
-                "CREATE TABLE IF NOT EXISTS aperture.settings (key text PRIMARY KEY, value jsonb NOT NULL)",
-            )
-            .execute(&pool)
-            .await?;
-            Ok::<_, sqlx::Error>(())
-        };
-        if let Err(e) = ddl.await {
+        if let Err(e) = ddl(&pool).await {
             // The table may already exist and be usable even if CREATE SCHEMA is denied.
             tracing::warn!(error = %e, "could not create aperture schema; trying to use an existing one");
         }

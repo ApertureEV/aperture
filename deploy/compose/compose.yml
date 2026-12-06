@@ -14,17 +14,26 @@
 # `aperture_internal` through teslamate.override.yml (copied into your TeslaMate folder), so
 # Aperture reaches them by name without ever joining TeslaMate's own network (which has internet).
 #
+# Aperture's own data (settings, schedules, cost sources, Ion history, caches) lives in
+# `aperture-db`, its own Postgres, never in TeslaMate's database: TeslaMate's backup/restore
+# only knows its own schemas. Back up both (docs/API.md "Aperture's database").
+#
 #            internet
 #               ▲
 #     aperture_egress (normal bridge, nothing else on it)
 #               │
 #        aperture-egress  ◀── CONNECT host:443 only, allowlisted hosts, SNI checked, no private IPs
 #               │
-#   aperture_internal (internal: true) ── aperture, TeslaMate's database + mosquitto,
+#   aperture_internal (internal: true) ── aperture, aperture-db, TeslaMate's database + mosquitto,
 #               │                         [ntfy], [teslamateapi], [local LLM]
 #     tailscale / newt / cloudflared  (overlay: its own network + aperture_internal)
 #
-# Placeholders only. Secrets come from ./.env (copy .env.example; .env is gitignored).
+# Placeholders only. Secrets come from ./.env (copy .env.example; .env is gitignored) and from
+# files in ./secrets (gitignored):
+#   mkdir -p secrets
+#   openssl rand -hex 32 > secrets/aperture_db_password
+#   sudo chown 999:65532 secrets/aperture_db_password && chmod 440 secrets/aperture_db_password
+#     # 999 = postgres in the image (owner), 65532 = Aperture (group): both can read it, nobody else
 # Relative paths resolve against this directory (the directory of the first -f file).
 
 name: aperture
@@ -57,6 +66,41 @@ services:
       aperture_internal: {}   # Aperture reaches it as http://aperture-egress:3128
       aperture_egress: {}     # its route to the internet
 
+  # ---- Aperture's own database. Internal network only, no ports ------------------------------
+  aperture-db:
+    # TeslaMate's documented Postgres major (same as CI). Pin a version you have tested, and by
+    # digest once you have checked it:  postgres:19-trixie@sha256:<digest>
+    # TODO(release): replace with a verified digest in the release notes; none is recorded yet.
+    image: ${APERTURE_DB_IMAGE:-postgres:19-trixie}
+    restart: unless-stopped
+    user: "999:999"            # postgres; the entrypoint needs no root with a pre-owned volume
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    shm_size: 128m
+    mem_limit: 512m
+    pids_limit: 128
+    tmpfs:
+      - /var/run/postgresql
+      - /tmp
+    environment:
+      POSTGRES_USER: aperture
+      POSTGRES_DB: aperture
+      POSTGRES_PASSWORD_FILE: /run/secrets/aperture_db_password
+    secrets: [aperture_db_password]
+    volumes:
+      # Postgres 18+ images keep PGDATA under /var/lib/postgresql/<major>/docker.
+      # Back this volume up (e.g. `docker compose exec aperture-db pg_dump -U aperture -Fc aperture`).
+      - aperture-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "aperture", "-d", "aperture", "-h", "127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks:
+      aperture_internal: {}    # and nothing else: no internet, no host port
+
   # ---- Aperture: holds the keys, internal network only --------------------------------------
   aperture:
     # Read-only build (no car-command code). For car control set APERTURE_IMAGE to
@@ -74,12 +118,21 @@ services:
     depends_on:
       aperture-egress:
         condition: service_healthy
+      aperture-db:
+        condition: service_healthy
     environment:
+      # Aperture's own database (its settings and history; copied over automatically from an
+      # older install that kept them in TeslaMate's database).
+      APERTURE_DB_HOST: aperture-db
+      APERTURE_DB_NAME: aperture
+      APERTURE_DB_USER: aperture
+      APERTURE_DB_PASS_FILE: /run/secrets/aperture_db_password
       # TeslaMate's services, reached over aperture_internal (see teslamate.override.yml).
       DATABASE_HOST: ${TESLAMATE_DB_HOST:-database}
       DATABASE_NAME: ${TESLAMATE_DB_NAME:-teslamate}
       DATABASE_USER: aperture                      # least-privilege role: ../sql/aperture-role.sql
-      DATABASE_PASS: ${APERTURE_DB_PASS:?set APERTURE_DB_PASS in .env}
+      # The role's password. TESLAMATE_DB_PASS in .env; older .env files call it APERTURE_DB_PASS.
+      DATABASE_PASS: ${TESLAMATE_DB_PASS:-${APERTURE_DB_PASS:-}}
       MQTT_HOST: ${TESLAMATE_MQTT_HOST:-mosquitto}
       # Only needed when Mosquitto has allow_anonymous false: a read-only user (see README.md).
       MQTT_USERNAME: ${APERTURE_MQTT_USER:-}
@@ -103,7 +156,7 @@ services:
       TESLAMATEAPI_TOKEN: ${TESLAMATEAPI_TOKEN:-}
     # Master key for encryption at rest (docs/SECRETS.md), read from /run/secrets/aperture_master_key.
     # Without it Aperture runs, but keys can't be saved in Settings and Ion history isn't kept.
-    secrets: [aperture_master_key]
+    secrets: [aperture_master_key, aperture_db_password]
     volumes:
       # Holds secrets.age (keys entered in Settings, encrypted). Keep it out of git; back it up
       # privately and SEPARATELY from secrets/master.key.
@@ -112,7 +165,10 @@ services:
       # Optional offline basemap (basemap.pmtiles). Create the folder even if empty.
       - ./tiles:/data/tiles:ro
     networks:
-      aperture_internal: {}    # and nothing else: no internet route
+      aperture_internal:       # and nothing else: no internet route
+        # Access connectors target http://aperture-app:8080. Not "aperture": the Tailscale sidecar's
+        # hostname is "aperture", which would resolve to the sidecar itself (502).
+        aliases: [aperture-app]
 
   # ---- Optional services Aperture talks to (internal only) ----------------------------------
   # ntfy:
@@ -134,6 +190,11 @@ secrets:
   #   chmod 600 secrets/master.key && sudo chown 65532:65532 secrets/master.key
   aperture_master_key:
     file: ./secrets/master.key
+  aperture_db_password:
+    file: ./secrets/aperture_db_password
+
+volumes:
+  aperture-db:
 
 networks:
   aperture_internal:

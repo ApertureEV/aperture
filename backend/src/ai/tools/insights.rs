@@ -74,7 +74,7 @@ tool!(
 async fn battery_health(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> {
     let i: CarOnly = parse(input)?;
     let car = ctx.car(i.car_id).await?;
-    out(ctx, car, "battery", insights::battery_health(ctx.pool()?, car).await?)
+    out(ctx, car, "battery", insights::battery_health(ctx.pool()?, ctx.st.app_db.as_ref(), car).await?)
 }
 
 tool!(
@@ -130,7 +130,7 @@ tool!(
 async fn savings(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> {
     let (car, w) = window(ctx, input).await?;
     let s = InsightSettings::load(&ctx.st.kv).await;
-    out(ctx, car, "savings", insights::savings(ctx.pool()?, &ctx.st.kv, car, w, &s).await?)
+    out(ctx, car, "savings", insights::savings(ctx.pool()?, ctx.st.app_db.as_ref(), &ctx.st.kv, car, w, &s).await?)
 }
 
 #[derive(Deserialize)]
@@ -175,7 +175,7 @@ async fn cost_savings(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolErr
     let car = ctx.car(i.car_id).await?;
     let (label, w) = period_window(i.period.as_deref(), chrono::Utc::now())?;
     let s = InsightSettings::load(&ctx.st.kv).await;
-    let sv = insights::savings(ctx.pool()?, &ctx.st.kv, car, w, &s).await?;
+    let sv = insights::savings(ctx.pool()?, ctx.st.app_db.as_ref(), &ctx.st.kv, car, w, &s).await?;
     let mut o = out(ctx, car, "savings", &sv)?;
     o.value["period"] = json!(label);
     o.value["summary"] = json!({
@@ -261,7 +261,7 @@ async fn recap(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> {
     let car = ctx.car(i.car_id).await?;
     let period = Period::parse(Some(&i.year), i.month.as_deref()).map_err(ToolError::Invalid)?;
     let s = InsightSettings::load(&ctx.st.kv).await;
-    out(ctx, car, "recap", insights::recap(ctx.pool()?, &ctx.st.kv, car, period, &s).await?)
+    out(ctx, car, "recap", insights::recap(ctx.pool()?, ctx.st.app_db.as_ref(), &ctx.st.kv, car, period, &s).await?)
 }
 
 #[cfg(test)]

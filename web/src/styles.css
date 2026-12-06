@@ -33,7 +33,21 @@
   --ring-track: #e8e8ed;
   --shadow: none;
   --shadow-pop: 0 4px 12px rgba(0, 0, 0, 0.08);
+  --shadow-island: 0 8px 28px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
   color-scheme: light;
+  /* Layout (docs/MOBILE.md): phone values here, >= 640px below. */
+  --gutter: 1rem; /* page side padding */
+  --tile-px: 1rem; /* tile inline padding */
+  --tile-py: 1rem; /* tile block padding */
+  --island-h: 60px; /* floating bottom nav height (phones) */
+  --island-gap: 10px; /* island distance from the screen edge (plus the safe area) */
+}
+@media (min-width: 640px) {
+  :root {
+    --gutter: 1.25rem;
+    --tile-px: 1.5rem;
+    --tile-py: 1.25rem;
+  }
 }
 .dark {
   --bg: #000000;
@@ -62,6 +76,7 @@
   --ring-track: #1d1d20;
   --shadow: none;
   --shadow-pop: 0 4px 16px rgba(0, 0, 0, 0.5);
+  --shadow-island: 0 8px 28px rgba(0, 0, 0, 0.6);
   color-scheme: dark;
 }
 
@@ -144,6 +159,37 @@
 }
 @utility pb-safe {
   padding-bottom: env(safe-area-inset-bottom);
+}
+/* Layout utilities (docs/MOBILE.md). Use these instead of ad-hoc px-5 / p-6 on pages and tiles. */
+@utility px-gutter {
+  padding-left: max(var(--gutter), env(safe-area-inset-left));
+  padding-right: max(var(--gutter), env(safe-area-inset-right));
+}
+@utility px-tile {
+  padding-left: var(--tile-px);
+  padding-right: var(--tile-px);
+}
+@utility py-tile {
+  padding-top: var(--tile-py);
+  padding-bottom: var(--tile-py);
+}
+@utility p-tile {
+  padding: var(--tile-py) var(--tile-px);
+}
+/* Bleed a horizontal scroller to the screen edges while keeping its content on the gutter. */
+@utility bleed-x {
+  margin-left: calc(-1 * var(--gutter));
+  margin-right: calc(-1 * var(--gutter));
+  padding-left: var(--gutter);
+  padding-right: var(--gutter);
+}
+/* Space the page leaves under its content for the floating island nav (phones). */
+@utility pb-island {
+  padding-bottom: calc(var(--island-h) + var(--island-gap) + env(safe-area-inset-bottom) + 2rem);
+}
+/* Floating buttons (Ask Ion, demo controls) sit just above the island. */
+@utility bottom-above-island {
+  bottom: calc(var(--island-h) + 2 * var(--island-gap) + env(safe-area-inset-bottom));
 }
 
 /* Skeleton shimmer */

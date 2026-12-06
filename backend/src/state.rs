@@ -6,6 +6,7 @@ use sqlx::PgPool;
 
 use crate::{
     ai::Ai,
+    appdb::AppDb,
     auth::LoginLimiter,
     cf_access::CfVerifier,
     config::Config,
@@ -22,7 +23,13 @@ use crate::{
 #[derive(Clone)]
 pub struct AppState {
     pub cfg: Arc<Config>,
-    pub db: Option<PgPool>,
+    /// The TeslaMate data (TeslaMate's database, or the mirror in Aperture's database).
+    /// Set once: at construction, or when a mirror config saved in Settings switches a first-run
+    /// ("unconfigured") process to mirror mode without a restart. Read it with [`AppState::db`].
+    db: Arc<std::sync::OnceLock<PgPool>>,
+    /// Aperture's own tables (the `aperture` schema): a separate database, or the same pool
+    /// as `db` in the legacy and mirror layouts (`crate::appdb`).
+    pub app_db: Option<AppDb>,
     pub live: Arc<LiveHub>,
     pub kv: Arc<KvStore>,
     pub login_limiter: Arc<LoginLimiter>,
@@ -52,18 +59,30 @@ pub struct AppState {
     /// Optional Tesla Fleet connection (Supercharger bills, FSD miles); talks only to the
     /// provider selected in settings, through the egress guard.
     pub fleet: Arc<crate::fleet::Fleet>,
+    /// Latest TeslaMate schema check (`db::schema_check`).
+    pub schema: Arc<crate::db::schema_check::SchemaWatch>,
+    /// TeslaMateApi mirror (`APERTURE_SOURCE=teslamateapi`); inert in `teslamate` mode.
+    pub mirror: Arc<crate::mirror::Mirror>,
 }
 
 impl AppState {
+    /// One database for everything (legacy layout, mirror mode, most tests).
     pub fn new(cfg: Config, db: Option<PgPool>, live: Arc<LiveHub>, kv: KvStore) -> Self {
+        let app_db = db.clone().map(AppDb::shared);
+        Self::with_app_db(cfg, db, app_db, live, kv)
+    }
+
+    /// TeslaMate data in `db`, Aperture's own tables in `app_db`.
+    pub fn with_app_db(cfg: Config, db: Option<PgPool>, app_db: Option<AppDb>, live: Arc<LiveHub>, kv: KvStore) -> Self {
         let cf = cfg.cf.clone().map(|c| Arc::new(CfVerifier::new(c)));
+        let mirror = Arc::new(crate::mirror::Mirror::new(cfg.source.tmapi().cloned(), cfg.from_file(crate::secrets_file::TMAPI_TOKEN)));
         let secrets = Arc::new(SecretsFile::open(&cfg.state_dir, cfg.master_key.clone()));
         #[cfg(feature = "car-control")]
         let control = match &cfg.car_control {
             crate::config::CarControlConfig::Enabled(c) => {
                 // Egress settings are validated at startup (`egress::init_from_env`).
                 Some(Arc::new(
-                    crate::control::CarControl::new(c.clone(), db.clone(), cfg.no_migrate).expect("TeslaMateApi egress client"),
+                    crate::control::CarControl::new(c.clone(), app_db.clone(), cfg.no_migrate).expect("TeslaMateApi egress client"),
                 ))
             }
             crate::config::CarControlConfig::Disabled(_) => None,
@@ -82,7 +101,8 @@ impl AppState {
             smart_charge,
             cf,
             cfg: Arc::new(cfg),
-            db,
+            db: Arc::new(db.map(std::sync::OnceLock::from).unwrap_or_default()),
+            app_db,
             live,
             kv: Arc::new(kv),
             login_limiter: Arc::new(LoginLimiter::default()),
@@ -94,6 +114,8 @@ impl AppState {
             tariffs: Arc::new(crate::tariff::store::Tariffs::new()),
             vehicle: Arc::new(Vehicle::default()),
             fleet: Arc::new(crate::fleet::Fleet::default()),
+            schema: Arc::default(),
+            mirror,
         }
     }
 
@@ -116,6 +138,14 @@ impl AppState {
     #[doc(hidden)]
     pub fn with_fleet_test_base_urls(mut self, api: &str, auth: &str) -> Self {
         self.fleet = Arc::new(crate::fleet::Fleet::new(Some(crate::fleet::TestBases { api: api.trim_end_matches('/').into(), auth: auth.trim_end_matches('/').into() })));
+        self
+    }
+
+    /// Test hook (debug builds only): the TeslaMateApi mirror's requests go to a local mock.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn with_mirror_test_base_url(mut self, base: &str) -> Self {
+        self.mirror = Arc::new(crate::mirror::Mirror::with_test_base(self.cfg.source.tmapi().cloned(), self.cfg.from_file(crate::secrets_file::TMAPI_TOKEN), base));
         self
     }
 
@@ -142,7 +172,29 @@ impl AppState {
         None
     }
 
+    /// The TeslaMate data, when configured (TeslaMate's database, or the mirror in Aperture's).
+    pub fn db(&self) -> Option<&PgPool> {
+        self.db.get()
+    }
+
+    /// First-run switch to mirror mode: the TeslaMate data now lives in `pool` (Aperture's own
+    /// database). No-op when a pool is already set (it is never replaced).
+    pub fn set_db(&self, pool: PgPool) {
+        let _ = self.db.set(pool);
+    }
+
+    /// The TeslaMate data.
     pub fn pool(&self) -> Result<&PgPool, AppError> {
-        self.db.as_ref().ok_or_else(AppError::db_unavailable)
+        self.db().ok_or_else(AppError::db_unavailable)
+    }
+
+    /// Aperture's own tables.
+    pub fn app_pool(&self) -> Result<&AppDb, AppError> {
+        self.app_db.as_ref().ok_or_else(AppError::db_unavailable)
+    }
+
+    /// Both (for code that reads or writes TeslaMate's tables and Aperture's).
+    pub fn pools(&self) -> Result<(&PgPool, &AppDb), AppError> {
+        Ok((self.pool()?, self.app_pool()?))
     }
 }

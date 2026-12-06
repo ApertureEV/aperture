@@ -3,7 +3,7 @@
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::{PgPool, Row, postgres::PgRow};
+use sqlx::{Row, postgres::PgRow};
 
 use crate::time::Ts;
 
@@ -81,10 +81,8 @@ const DDL: &[&str] = &[
         revoked_at timestamptz)",
 ];
 
-pub async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
-    for q in DDL {
-        sqlx::query(*q).execute(pool).await?;
-    }
+pub async fn ensure_schema(pool: &crate::appdb::AppDb) -> Result<(), sqlx::Error> {
+    crate::db::run_ddl(pool.pg(), DDL).await?;
     Ok(())
 }
 
@@ -120,47 +118,47 @@ fn read_conv(r: &PgRow) -> Result<Conversation, sqlx::Error> {
 
 const CONV_COLS: &str = "id, title, car_id, model, spent_usd, created_at, updated_at";
 
-pub async fn create_conversation(pool: &PgPool, id: &str, title: &str, car_id: Option<i64>, model: &str) -> Result<(), sqlx::Error> {
+pub async fn create_conversation(pool: &crate::appdb::AppDb, id: &str, title: &str, car_id: Option<i64>, model: &str) -> Result<(), sqlx::Error> {
     sqlx::query("INSERT INTO aperture.ai_conversations (id, title, car_id, model) VALUES ($1, $2, $3, $4)")
         .bind(id)
         .bind(title)
         .bind(car_id)
         .bind(model)
-        .execute(pool)
+        .execute(pool.pg())
         .await?;
     Ok(())
 }
 
-pub async fn get_conversation(pool: &PgPool, id: &str) -> Result<Option<Conversation>, sqlx::Error> {
+pub async fn get_conversation(pool: &crate::appdb::AppDb, id: &str) -> Result<Option<Conversation>, sqlx::Error> {
     sqlx::query(crate::sqlf!("SELECT {CONV_COLS} FROM aperture.ai_conversations WHERE id = $1"))
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(pool.pg())
         .await?
         .as_ref()
         .map(read_conv)
         .transpose()
 }
 
-pub async fn list_conversations(pool: &PgPool, limit: i64) -> Result<Vec<Conversation>, sqlx::Error> {
+pub async fn list_conversations(pool: &crate::appdb::AppDb, limit: i64) -> Result<Vec<Conversation>, sqlx::Error> {
     sqlx::query(crate::sqlf!("SELECT {CONV_COLS} FROM aperture.ai_conversations ORDER BY updated_at DESC LIMIT $1"))
         .bind(limit)
-        .fetch_all(pool)
+        .fetch_all(pool.pg())
         .await?
         .iter()
         .map(read_conv)
         .collect()
 }
 
-pub async fn delete_conversation(pool: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
-    Ok(sqlx::query("DELETE FROM aperture.ai_conversations WHERE id = $1").bind(id).execute(pool).await?.rows_affected() == 1)
+pub async fn delete_conversation(pool: &crate::appdb::AppDb, id: &str) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query("DELETE FROM aperture.ai_conversations WHERE id = $1").bind(id).execute(pool.pg()).await?.rows_affected() == 1)
 }
 
-pub async fn touch_conversation(pool: &PgPool, id: &str, model: &str, add_usd: f64) -> Result<(), sqlx::Error> {
+pub async fn touch_conversation(pool: &crate::appdb::AppDb, id: &str, model: &str, add_usd: f64) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE aperture.ai_conversations SET updated_at = now(), model = $2, spent_usd = spent_usd + $3 WHERE id = $1")
         .bind(id)
         .bind(model)
         .bind(add_usd)
-        .execute(pool)
+        .execute(pool.pg())
         .await?;
     Ok(())
 }
@@ -177,7 +175,7 @@ pub struct StoredMessage {
 }
 
 pub async fn append_message(
-    pool: &PgPool,
+    pool: &crate::appdb::AppDb,
     conversation_id: &str,
     turn_id: &str,
     role: &str,
@@ -190,17 +188,17 @@ pub async fn append_message(
         .bind(role)
         .bind(content)
         .bind(display)
-        .execute(pool)
+        .execute(pool.pg())
         .await?;
     Ok(())
 }
 
-pub async fn messages(pool: &PgPool, conversation_id: &str) -> Result<Vec<StoredMessage>, sqlx::Error> {
+pub async fn messages(pool: &crate::appdb::AppDb, conversation_id: &str) -> Result<Vec<StoredMessage>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT turn_id, role, content, display, created_at FROM aperture.ai_messages WHERE conversation_id = $1 ORDER BY id",
     )
     .bind(conversation_id)
-    .fetch_all(pool)
+    .fetch_all(pool.pg())
     .await?;
     rows.iter()
         .map(|r| {
@@ -217,11 +215,11 @@ pub async fn messages(pool: &PgPool, conversation_id: &str) -> Result<Vec<Stored
 
 /// Drops a whole turn (refusal / unusable response): the history goes back to
 /// the previous consistent prefix, so later requests stay append-only.
-pub async fn delete_turn(pool: &PgPool, conversation_id: &str, turn_id: &str) -> Result<(), sqlx::Error> {
+pub async fn delete_turn(pool: &crate::appdb::AppDb, conversation_id: &str, turn_id: &str) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM aperture.ai_messages WHERE conversation_id = $1 AND turn_id = $2")
         .bind(conversation_id)
         .bind(turn_id)
-        .execute(pool)
+        .execute(pool.pg())
         .await?;
     Ok(())
 }
@@ -244,7 +242,7 @@ pub struct MonthUsage {
 }
 
 pub async fn record_usage(
-    pool: &PgPool,
+    pool: &crate::appdb::AppDb,
     conversation_id: Option<&str>,
     provider: super::providers::ProviderId,
     model: &str,
@@ -265,12 +263,12 @@ pub async fn record_usage(
     .bind(cost_usd.unwrap_or(0.0))
     .bind(provider.as_str())
     .bind(cost_usd.is_some())
-    .execute(pool)
+    .execute(pool.pg())
     .await?;
     Ok(())
 }
 
-pub async fn month_usage(pool: &PgPool, cap_usd: f64) -> Result<MonthUsage, sqlx::Error> {
+pub async fn month_usage(pool: &crate::appdb::AppDb, cap_usd: f64) -> Result<MonthUsage, sqlx::Error> {
     let month = month_of(Utc::now());
     let r = sqlx::query(
         "SELECT count(*)::int8 AS n, COALESCE(sum(cost_usd), 0)::float8 AS cost, COALESCE(sum(input_tokens), 0)::int8 AS i, \
@@ -279,7 +277,7 @@ pub async fn month_usage(pool: &PgPool, cap_usd: f64) -> Result<MonthUsage, sqlx
          FROM aperture.ai_usage WHERE month = $1",
     )
     .bind(&month)
-    .fetch_one(pool)
+    .fetch_one(pool.pg())
     .await?;
     let spent: f64 = r.try_get("cost")?;
     Ok(MonthUsage {
@@ -404,8 +402,8 @@ pub fn read_proposal(r: &PgRow) -> Result<ProposalRow, sqlx::Error> {
     })
 }
 
-pub async fn insert_proposal(pool: &PgPool, p: &ProposalRow) -> Result<(), sqlx::Error> {
-    let mut tx = pool.begin().await?;
+pub async fn insert_proposal(pool: &crate::appdb::AppDb, p: &ProposalRow) -> Result<(), sqlx::Error> {
+    let mut tx = pool.pg().begin().await?;
     sqlx::query(
         "INSERT INTO aperture.ai_proposals (id, kind, status, title, summary, reason, payload, before, after, target_type, target_id, \
          source, source_label, conversation_id, tool_use_id) VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
@@ -431,10 +429,10 @@ pub async fn insert_proposal(pool: &PgPool, p: &ProposalRow) -> Result<(), sqlx:
     Ok(())
 }
 
-pub async fn get_proposal(pool: &PgPool, id: &str) -> Result<Option<ProposalRow>, sqlx::Error> {
+pub async fn get_proposal(pool: &crate::appdb::AppDb, id: &str) -> Result<Option<ProposalRow>, sqlx::Error> {
     sqlx::query(crate::sqlf!("SELECT {PROPOSAL_COLS} FROM aperture.ai_proposals WHERE id = $1"))
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(pool.pg())
         .await?
         .as_ref()
         .map(read_proposal)
@@ -452,7 +450,7 @@ pub async fn lock_proposal(conn: &mut sqlx::PgConnection, id: &str) -> Result<Op
 }
 
 pub async fn list_proposals(
-    pool: &PgPool,
+    pool: &crate::appdb::AppDb,
     status: Option<&str>,
     conversation_id: Option<&str>,
     limit: i64,
@@ -464,7 +462,7 @@ pub async fn list_proposals(
     .bind(status)
     .bind(conversation_id)
     .bind(limit)
-    .fetch_all(pool)
+    .fetch_all(pool.pg())
     .await?
     .iter()
     .map(read_proposal)
@@ -472,13 +470,13 @@ pub async fn list_proposals(
 }
 
 /// Marks pending proposals older than the TTL as expired.
-pub async fn expire_proposals(pool: &PgPool) -> Result<(), sqlx::Error> {
+pub async fn expire_proposals(pool: &crate::appdb::AppDb) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE aperture.ai_proposals SET status = 'expired', updated_at = now() \
          WHERE status = 'pending' AND created_at < now() - make_interval(days => $1::int)",
     )
     .bind(PROPOSAL_TTL_DAYS as i32)
-    .execute(pool)
+    .execute(pool.pg())
     .await?;
     Ok(())
 }
@@ -540,12 +538,12 @@ pub struct AuditEntry {
     pub summary: Option<String>,
 }
 
-pub async fn list_audit(pool: &PgPool, limit: i64) -> Result<Vec<AuditEntry>, sqlx::Error> {
+pub async fn list_audit(pool: &crate::appdb::AppDb, limit: i64) -> Result<Vec<AuditEntry>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT id, at, actor, action, proposal_id, kind, summary FROM aperture.ai_audit ORDER BY id DESC LIMIT $1",
     )
     .bind(limit)
-    .fetch_all(pool)
+    .fetch_all(pool.pg())
     .await?;
     rows.iter()
         .map(|r| {
@@ -585,7 +583,7 @@ fn read_client(r: &PgRow) -> Result<McpClient, sqlx::Error> {
     })
 }
 
-pub async fn insert_client(pool: &PgPool, id: &str, name: &str, hash: &str, prefix: &str) -> Result<McpClient, sqlx::Error> {
+pub async fn insert_client(pool: &crate::appdb::AppDb, id: &str, name: &str, hash: &str, prefix: &str) -> Result<McpClient, sqlx::Error> {
     let r = sqlx::query(
         "INSERT INTO aperture.mcp_clients (id, name, token_hash, token_prefix) VALUES ($1, $2, $3, $4) \
          RETURNING id, name, token_prefix, created_at, last_used_at, revoked_at",
@@ -594,14 +592,14 @@ pub async fn insert_client(pool: &PgPool, id: &str, name: &str, hash: &str, pref
     .bind(name)
     .bind(hash)
     .bind(prefix)
-    .fetch_one(pool)
+    .fetch_one(pool.pg())
     .await?;
     read_client(&r)
 }
 
-pub async fn list_clients(pool: &PgPool) -> Result<Vec<McpClient>, sqlx::Error> {
+pub async fn list_clients(pool: &crate::appdb::AppDb) -> Result<Vec<McpClient>, sqlx::Error> {
     sqlx::query("SELECT id, name, token_prefix, created_at, last_used_at, revoked_at FROM aperture.mcp_clients ORDER BY created_at DESC")
-        .fetch_all(pool)
+        .fetch_all(pool.pg())
         .await?
         .iter()
         .map(read_client)
@@ -609,29 +607,29 @@ pub async fn list_clients(pool: &PgPool) -> Result<Vec<McpClient>, sqlx::Error> 
 }
 
 /// `(name, argon2 hash)` of an active (not revoked) client.
-pub async fn active_client(pool: &PgPool, id: &str) -> Result<Option<(String, String)>, sqlx::Error> {
+pub async fn active_client(pool: &crate::appdb::AppDb, id: &str) -> Result<Option<(String, String)>, sqlx::Error> {
     sqlx::query_as("SELECT name, token_hash FROM aperture.mcp_clients WHERE id = $1 AND revoked_at IS NULL")
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(pool.pg())
         .await
 }
 
-pub async fn revoke_client(pool: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
+pub async fn revoke_client(pool: &crate::appdb::AppDb, id: &str) -> Result<bool, sqlx::Error> {
     Ok(sqlx::query("UPDATE aperture.mcp_clients SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL")
         .bind(id)
-        .execute(pool)
+        .execute(pool.pg())
         .await?
         .rows_affected()
         == 1)
 }
 
-pub async fn touch_client(pool: &PgPool, id: &str) -> Result<(), sqlx::Error> {
+pub async fn touch_client(pool: &crate::appdb::AppDb, id: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE aperture.mcp_clients SET last_used_at = now() WHERE id = $1 \
          AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
     )
     .bind(id)
-    .execute(pool)
+    .execute(pool.pg())
     .await?;
     Ok(())
 }

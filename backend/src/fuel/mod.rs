@@ -16,6 +16,7 @@ pub mod fx;
 pub mod store;
 pub mod units;
 
+use crate::appdb::AppDb;
 use secrecy::ExposeSecret;
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 
@@ -193,9 +194,9 @@ async fn car_model(pool: &PgPool, car_id: i64) -> Option<String> {
 
 /// The auto-selected class for a car: `vehicle::profile` (VIN model code, then its
 /// sedan/suv/pickup class), with TeslaMate `cars.model` as the fallback. Also returns `cars.model`.
-pub async fn auto_class(pool: &PgPool, car_id: i64) -> (ClassId, Option<String>) {
+pub async fn auto_class(pool: &PgPool, app: Option<&AppDb>, car_id: i64) -> (ClassId, Option<String>) {
     let model = car_model(pool, car_id).await;
-    let profile = crate::vehicle::profile(pool, car_id).await.ok().flatten();
+    let profile = crate::vehicle::profile(pool, app, car_id).await.ok().flatten();
     let class = match &profile {
         Some(p) => classes::auto_select_profile(p.model_code.as_deref(), p.vehicle_class, model.as_deref()),
         None => classes::auto_select(model.as_deref()),
@@ -205,9 +206,10 @@ pub async fn auto_class(pool: &PgPool, car_id: i64) -> (ClassId, Option<String>)
 
 /// Loads the fuel context for a car. `from`: the earliest day that will be priced
 /// (limits the cached rows read). Missing tables or rows fall back to "My price".
-pub async fn context(pool: &PgPool, kv: &KvStore, car_id: Option<i64>, s: &InsightSettings, from: Option<NaiveDate>) -> FuelContext {
+/// `app`: Aperture's database (the price cache); `None` reads no cached prices.
+pub async fn context(pool: &PgPool, app: Option<&AppDb>, kv: &KvStore, car_id: Option<i64>, s: &InsightSettings, from: Option<NaiveDate>) -> FuelContext {
     let (auto, model) = match car_id {
-        Some(id) => auto_class(pool, id).await,
+        Some(id) => auto_class(pool, app, id).await,
         None => (classes::auto_select(None), None),
     };
     let vehicle = resolve_vehicle_with(s, auto, model.as_deref());
@@ -215,7 +217,8 @@ pub async fn context(pool: &PgPool, kv: &KvStore, car_id: Option<i64>, s: &Insig
     let currency = AppSettings::load(kv).await.currency;
     let mut book = PriceBook::manual(s.petrol_price_per_l);
     let eia_on = s.fuel_price_source == PriceSource::Eia && s.eia_enabled;
-    if eia_on {
+    if eia_on && let Some(app) = app {
+        let pool = app;
         book.source = PriceSource::Eia;
         let since = from.map(|d| d - chrono::TimeDelta::days(eia::MAX_WEEK_AGE_DAYS));
         book.weeks = store::prices(pool, s.eia_area, vehicle.grade, since).await.unwrap_or_default();
@@ -233,7 +236,7 @@ pub async fn context(pool: &PgPool, kv: &KvStore, car_id: Option<i64>, s: &Insig
 }
 
 /// 1 USD in `currency` on `day` (ECB, carried forward ≤ 7 days), for DCFC conversion.
-pub async fn usd_rate_series_for(pool: &PgPool, currency: &str, day: NaiveDate) -> Vec<(NaiveDate, f64)> {
+pub async fn usd_rate_series_for(pool: &AppDb, currency: &str, day: NaiveDate) -> Vec<(NaiveDate, f64)> {
     store::usd_series(pool, currency, Some(day - chrono::TimeDelta::days(fx::MAX_CARRY_DAYS + 1))).await.unwrap_or_default()
 }
 
@@ -325,14 +328,15 @@ impl Fuel {
         }
     }
 
-    pub async fn ensure_schema(&self, pool: &PgPool, no_migrate: bool) -> bool {
+    pub async fn ensure_schema(&self, app: &AppDb, no_migrate: bool) -> bool {
+        let pool = app.pg();
         *self
             .schema
             .get_or_init(|| async {
                 if no_migrate {
                     return sqlx::query("SELECT 1 FROM aperture.fuel_prices LIMIT 1").execute(pool).await.is_ok();
                 }
-                match store::ensure_schema(pool).await {
+                match store::ensure_schema(app).await {
                     Ok(()) => true,
                     Err(e) => {
                         tracing::warn!(error = %e, "could not create fuel price tables; EIA/ECB caching is unavailable");
@@ -400,7 +404,7 @@ pub async fn sync_once(st: &crate::AppState, force: bool) -> Result<(), String> 
     let Ok(_guard) = fuel.run_lock.try_lock() else { return Err("a fuel price sync is already running".into()) };
     let s = InsightSettings::load(&st.kv).await;
     sync_egress(&s);
-    let Some(pool) = st.db.as_ref() else { return Err("database not configured".into()) };
+    let (Some(tm), Some(pool)) = (st.db(), st.app_db.as_ref()) else { return Err("database not configured".into()) };
     let currency = AppSettings::load(&st.kv).await.currency;
     let ecb_needed = s.ecb_enabled && !currency.eq_ignore_ascii_case("USD");
     let key = resolve_key(&st.cfg, &st.secrets);
@@ -416,7 +420,7 @@ pub async fn sync_once(st: &crate::AppState, force: bool) -> Result<(), String> 
     let mut log = SyncLog::load(&st.kv).await;
     let now = Utc::now();
     let today = now.date_naive();
-    let first_drive = store::first_drive_day(pool).await.ok().flatten();
+    let first_drive = store::first_drive_day(tm).await.ok().flatten();
     let due = |t: Option<&DateTime<Utc>>| force || t.is_none_or(|t| now - *t >= REFRESH);
 
     // EIA: both grades for the selected area (switching the class needs no new fetch).
@@ -596,14 +600,15 @@ pub async fn status(st: &crate::AppState, car_id: Option<i64>) -> FuelStatus {
     let writable = tokio::task::spawn_blocking(move || secrets.is_writable()).await.unwrap_or(false);
     let log = SyncLog::load(&st.kv).await;
     let today = Utc::now().date_naive();
-    let pool = st.db.as_ref();
+    let tm = st.db();
+    let pool = st.app_db.as_ref();
     let have_tables = match pool {
         Some(p) => st.fuel.ensure_schema(p, st.cfg.no_migrate).await,
         None => false,
     };
-    let (ctx, units) = match pool {
+    let (ctx, units) = match tm {
         Some(p) => {
-            let ctx = context(p, &st.kv, car_id, &s, Some(today)).await;
+            let ctx = context(p, pool, &st.kv, car_id, &s, Some(today)).await;
             let u = crate::db::teslamate_settings(p).await.map(|t| t.unit_of_length).unwrap_or_else(|_| "km".into());
             (ctx, u)
         }

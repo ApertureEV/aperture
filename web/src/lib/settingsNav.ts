@@ -14,11 +14,13 @@ export type SectionId =
   | 'privacy'
   | 'remote'
   | 'tesla'
+  | 'source'
+  | 'myteslamate'
   | 'about'
 
 /** Icon keys, mapped to Iconoir components in the UI (components/settings/ios.tsx). */
 export type IconName =
-  | 'user' | 'sliders' | 'car' | 'bolt' | 'fuel' | 'gauge' | 'map-pin' | 'sparkles' | 'bell' | 'shield' | 'globe' | 'plug' | 'info'
+  | 'user' | 'sliders' | 'car' | 'bolt' | 'fuel' | 'gauge' | 'map-pin' | 'sparkles' | 'bell' | 'shield' | 'globe' | 'plug' | 'info' | 'database'
 
 export interface SettingDef {
   /** unique within the section; rendered as data-setting="<section>.<id>" */
@@ -37,6 +39,8 @@ export interface SectionDef {
   summary: string
   /** child page of another section (not in the root list) */
   parent?: SectionId
+  /** shown in the root list instead of this section when it applies (see `rootGroups`) */
+  replaces?: SectionId
   keywords: string[]
   rows: SettingDef[]
 }
@@ -204,6 +208,35 @@ export const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    id: 'source',
+    title: 'Data source',
+    icon: 'database',
+    summary: 'TeslaMate or a self-hosted TeslaMateApi',
+    keywords: ['teslamate', 'teslamateapi', 'mirror', 'database', 'import', 'sync'],
+    rows: [
+      { id: 'mode', label: 'Source', keywords: ['teslamate', 'teslamateapi', 'mirror', 'direct'] },
+      { id: 'host', label: 'TeslaMateApi host', keywords: ['url', 'endpoint', 'auth', 'basic', 'bearer', 'token', 'password'] },
+      { id: 'status', label: 'Last sync', keywords: ['reachable', 'error', 'connection', 'status'] },
+      { id: 'backfill', label: 'History import', keywords: ['backfill', 'progress', 'drives', 'charges'] },
+      { id: 'sync', label: 'Sync now', keywords: ['refresh', 'import'] },
+    ],
+  },
+  {
+    id: 'myteslamate',
+    replaces: 'source',
+    title: 'MyTeslaMate',
+    icon: 'database',
+    summary: 'TeslaMate API and API Access',
+    keywords: ['myteslamate', 'teslamate api', 'api access', 'data source', 'import', 'sync', 'supercharger'],
+    rows: [
+      { id: 'tmapi', label: 'TeslaMate API', keywords: ['host', 'url', 'login', 'password', 'basic', 'status', 'connection'] },
+      { id: 'backfill', label: 'History import', keywords: ['backfill', 'progress', 'drives', 'charges'] },
+      { id: 'sync', label: 'Sync now', keywords: ['refresh', 'import'] },
+      { id: 'change', label: 'Change or disconnect', keywords: ['instance', 'password', 'remove'] },
+      { id: 'access', label: 'API Access', keywords: ['fleet', 'supercharger', 'bills', 'pay as you go', 'credits', 'token'] },
+    ],
+  },
+  {
     id: 'tesla',
     title: 'Tesla Connection',
     icon: 'plug',
@@ -245,11 +278,28 @@ export const ROOT_GROUPS: SectionId[][] = [
   ['account'],
   ['general', 'vehicle', 'charging', 'places'],
   ['ion', 'notifications'],
-  ['privacy', 'remote', 'tesla'],
+  ['privacy', 'remote', 'source', 'tesla'],
   ['about'],
 ]
 
 const BY_ID = new Map(SECTIONS.map((s) => [s.id, s]))
+
+/** Sections that only show in place of another one (MyTeslaMate instead of Data source). */
+export const ALTERNATES: SectionId[] = SECTIONS.filter((s) => s.replaces).map((s) => s.id)
+
+/**
+ * The root list for this server: "MyTeslaMate" replaces "Data source" when the mirror's provider is
+ * MyTeslaMate; otherwise the alternates are left out.
+ */
+export function rootGroups(mirrorProvider: 'myteslamate' | 'teslamateapi' | null | undefined): SectionId[][] {
+  const swap = mirrorProvider === 'myteslamate'
+  return ROOT_GROUPS.map((g) => g.map((id) => (swap && id === 'source' ? 'myteslamate' : id)))
+}
+
+/** Sections hidden from search for this server (the counterpart of `rootGroups`). */
+export function hiddenSections(mirrorProvider: 'myteslamate' | 'teslamateapi' | null | undefined): SectionId[] {
+  return mirrorProvider === 'myteslamate' ? ['source'] : ALTERNATES
+}
 
 export function section(id: string): SectionDef | undefined {
   return BY_ID.get(id as SectionId)
@@ -316,12 +366,13 @@ function score(text: string, q: string): number {
  * Matches setting names (weighted highest), then keywords and page titles. Every word of the query
  * must match somewhere in the row (or its page). Best first, at most `limit`.
  */
-export function searchSettings(query: string, limit = 12): SearchResult[] {
+export function searchSettings(query: string, limit = 12, hidden: readonly SectionId[] = ALTERNATES): SearchResult[] {
   const q = norm(query)
   if (!q) return []
   const words = q.split(' ')
   const out: SearchResult[] = []
   for (const s of SECTIONS) {
+    if (hidden.includes(s.id)) continue
     const pageTexts = [s.title, ...s.keywords]
     const pageScore = (w: string) => Math.max(score(s.title, w) * 2, ...s.keywords.map((k) => score(k, w)))
     const page = words.every((w) => pageTexts.some((t) => score(t, w) > 0)) ? words.reduce((a, w) => a + pageScore(w), 0) : 0

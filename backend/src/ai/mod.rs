@@ -26,7 +26,7 @@ use std::{
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::rand::{SecureRandom, SystemRandom};
-use sqlx::PgPool;
+
 use tokio::sync::OnceCell;
 
 use crate::{
@@ -115,14 +115,15 @@ impl Ai {
     }
 
     /// Creates the AI tables once (unless `no_migrate`). Returns whether they are usable.
-    pub async fn ensure_schema(&self, pool: &PgPool, no_migrate: bool) -> bool {
+    pub async fn ensure_schema(&self, app: &crate::appdb::AppDb, no_migrate: bool) -> bool {
+        let pool = app.pg();
         *self
             .schema
             .get_or_init(|| async {
                 if no_migrate {
                     return sqlx::query("SELECT 1 FROM aperture.ai_proposals LIMIT 1").execute(pool).await.is_ok();
                 }
-                match store::ensure_schema(pool).await {
+                match store::ensure_schema(app).await {
                     Ok(()) => true,
                     Err(e) => {
                         tracing::warn!(error = %e, "could not create AI tables; Ion is unavailable");

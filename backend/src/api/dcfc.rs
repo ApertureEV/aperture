@@ -178,7 +178,7 @@ pub async fn test(State(st): State<AppState>) -> ApiResult<Json<TestResult>> {
 async fn status_of(st: &AppState) -> dcfc::SyncStatus {
     let s = DcfcSettings::load(&st.kv).await;
     let configured = dcfc::resolve_key(&st.cfg, &st.secrets).is_some();
-    let pool = match &st.db {
+    let pool = match &st.app_db {
         Some(p) if st.dcfc.ensure_schema(p, st.cfg.no_migrate).await => Some(p),
         _ => None,
     };
@@ -211,8 +211,8 @@ pub async fn sync(State(st): State<AppState>) -> ApiResult<impl IntoResponse> {
 
 // ------------------------------------------------------------ per charge
 
-async fn ready(st: &AppState) -> ApiResult<&sqlx::PgPool> {
-    let pool = st.pool()?;
+async fn ready(st: &AppState) -> ApiResult<&crate::appdb::AppDb> {
+    let pool = st.app_pool()?;
     if !st.dcfc.ensure_schema(pool, st.cfg.no_migrate).await {
         return Err(AppError::not_found("no price suggestion"));
     }
@@ -263,7 +263,7 @@ pub async fn get_suggestion(State(st): State<AppState>, Id(id): Id) -> ApiResult
 )]
 pub async fn accept(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<PriceSuggestion>> {
     let pool = ready(&st).await?;
-    store::accept(pool, id).await?.map(Json).map_err(map_action)
+    store::accept(st.pool()?, pool, id).await?.map(Json).map_err(map_action)
 }
 
 /// Reject.
@@ -297,5 +297,5 @@ pub async fn reject(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<Pr
 )]
 pub async fn undo(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<PriceSuggestion>> {
     let pool = ready(&st).await?;
-    store::undo(pool, id).await?.map(Json).map_err(map_action)
+    store::undo(st.pool()?, pool, id).await?.map(Json).map_err(map_action)
 }

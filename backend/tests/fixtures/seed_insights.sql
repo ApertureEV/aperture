@@ -10,7 +10,9 @@
 --     180 km drive back, two short errands, and a final home charge. Rated range
 --     is 4.8 km per % and the car loses 1–2 % while parked.
 
-INSERT INTO schema_migrations (version, inserted_at) VALUES (20261102130000, '2026-11-05 10:00:00');
+INSERT INTO schema_migrations (version, inserted_at) VALUES (20261102130000, '2026-11-05 10:00:00')
+ON CONFLICT (version) DO NOTHING;
+DELETE FROM settings;
 INSERT INTO settings (inserted_at, updated_at, unit_of_length, unit_of_temperature, preferred_range, language)
 VALUES ('2026-01-01 00:00:00', '2026-01-01 00:00:00', 'km', 'C', 'rated', 'en');
 INSERT INTO car_settings (id, free_supercharging) VALUES (1, false);

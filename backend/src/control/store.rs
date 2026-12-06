@@ -13,21 +13,7 @@ use tokio::sync::OnceCell;
 
 pub const MEMORY_ROWS: usize = 500;
 
-const DDL: &[&str] = &[
-    "CREATE SCHEMA IF NOT EXISTS aperture",
-    "CREATE TABLE IF NOT EXISTS aperture.command_log (
-        id bigserial PRIMARY KEY,
-        at timestamptz NOT NULL DEFAULT now(),
-        car_id bigint NOT NULL,
-        user_name text,
-        via text NOT NULL,
-        command text NOT NULL,
-        params jsonb NOT NULL DEFAULT '{}'::jsonb,
-        result text NOT NULL CHECK (result IN ('pending', 'ok', 'failed', 'error')),
-        detail text,
-        duration_ms integer)",
-    "CREATE INDEX IF NOT EXISTS command_log_at_idx ON aperture.command_log (at DESC)",
-];
+use crate::appdb::COMMAND_LOG_DDL as DDL;
 
 #[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct CommandLogEntry {
@@ -58,8 +44,9 @@ impl std::fmt::Debug for CommandLogStore {
 }
 
 impl CommandLogStore {
-    pub fn new(pool: Option<PgPool>, no_migrate: bool) -> Self {
-        Self { pool, no_migrate, schema: OnceCell::new(), memory: Mutex::new((0, VecDeque::new())) }
+    /// `pool`: Aperture's own database (`aperture.command_log`).
+    pub fn new(pool: Option<crate::appdb::AppDb>, no_migrate: bool) -> Self {
+        Self { pool: pool.map(|a| a.pg().clone()), no_migrate, schema: OnceCell::new(), memory: Mutex::new((0, VecDeque::new())) }
     }
 
     /// The pool when the table is usable.
@@ -70,9 +57,7 @@ impl CommandLogStore {
             .get_or_init(|| async {
                 let r = async {
                     if !self.no_migrate {
-                        for q in DDL {
-                            sqlx::query(*q).execute(pool).await?;
-                        }
+                        crate::db::run_ddl(pool, DDL).await?;
                     }
                     sqlx::query("SELECT 1 FROM aperture.command_log LIMIT 1").execute(pool).await.map(|_| ())
                 };

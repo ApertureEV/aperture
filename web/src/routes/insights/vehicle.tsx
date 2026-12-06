@@ -28,7 +28,7 @@ function VehiclePage() {
   return (
     <Reveal className="space-y-10" deps={[carId, !!r]}>
       <Hero r={r} loading={q.isLoading} />
-      <section className="grid grid-cols-2 gap-5 lg:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
         <StatTile label="Usable when new" loading={q.isLoading} value={r?.profile.spec?.usable_kwh} format={(v) => num(v, 1)} unit="kWh" sub={r?.profile.spec?.confidence === 'approx' ? 'approximate' : undefined} />
         <StatTile
           label="Battery health"
@@ -73,7 +73,7 @@ function Hero({ r, loading }: { r: VehicleReport | undefined; loading: boolean }
   const title = p ? [p.model_year, p.model_name].filter(Boolean).join(' ') || 'Unknown model' : ''
   return (
     <Card data-reveal>
-      <CardBody className="grid gap-6 px-8 py-10 md:grid-cols-[1.4fr_1fr] md:items-end">
+      <CardBody className="grid gap-6 px-tile py-8 sm:px-8 sm:py-10 md:grid-cols-[1.4fr_1fr] md:items-end">
         <div className="min-w-0">
           {loading || !p ? (
             <Skeleton className="h-14 w-72" />
@@ -160,7 +160,7 @@ function EfficiencyCard({ r, units }: { r: VehicleReport; units: Units }) {
 function WarrantyRow({ title, item, delivery, odometer, units }: { title: string; item: WarrantyItem; delivery: string; odometer: number | null; units: Units }) {
   const p = warrantyProgress(item, delivery, odometer)
   return (
-    <div className="rounded-lg bg-inset px-5 py-4">
+    <div className="rounded-lg bg-inset px-4 py-3 sm:px-5 sm:py-4">
       <div className="flex items-baseline justify-between gap-3">
         <div className="font-medium">{title}</div>
         <Badge tone={item.active ? 'ok' : 'neutral'}>{item.active ? timeLeft(item.days_left) : 'Expired'}</Badge>

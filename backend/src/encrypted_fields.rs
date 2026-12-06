@@ -2,7 +2,7 @@
 //! startup migration of plaintext rows and `aperture rekey`.
 
 use serde_json::Value;
-use sqlx::{PgPool, Row};
+use sqlx::Row;
 
 use crate::vault::{FieldCipher, VaultError, is_envelope_json};
 
@@ -75,8 +75,8 @@ fn value_of(c: &Column, r: &sqlx::postgres::PgRow) -> Result<Value, sqlx::Error>
 
 /// Visits every non-NULL value of `c` (keyset pagination by id) and writes back the values
 /// `f` returns `Some` for, one transaction per batch.
-async fn rewrite(pool: &PgPool, c: &Column, mut f: impl FnMut(&Value) -> Result<Option<Value>, VaultError>) -> Result<Stats, sqlx::Error> {
-    let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL").bind(c.table).fetch_one(pool).await?;
+async fn rewrite(pool: &crate::appdb::AppDb, c: &Column, mut f: impl FnMut(&Value) -> Result<Option<Value>, VaultError>) -> Result<Stats, sqlx::Error> {
+    let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL").bind(c.table).fetch_one(pool.pg()).await?;
     if !exists {
         return Ok(Stats::default());
     }
@@ -90,10 +90,10 @@ async fn rewrite(pool: &PgPool, c: &Column, mut f: impl FnMut(&Value) -> Result<
             t = c.table,
             ty = c.id_type
         );
-        let rows = sqlx::query(select).bind(&last).bind(BATCH).fetch_all(pool).await?;
+        let rows = sqlx::query(select).bind(&last).bind(BATCH).fetch_all(pool.pg()).await?;
         let Some(tail) = rows.last() else { break };
         last = tail.try_get("id")?;
-        let mut tx = pool.begin().await?;
+        let mut tx = pool.pg().begin().await?;
         for r in &rows {
             let id: String = r.try_get("id")?;
             let v = value_of(c, r)?;
@@ -130,7 +130,7 @@ fn open_value(f: &FieldCipher, c: &Column, v: &Value) -> Result<Value, VaultErro
 }
 
 /// Encrypts every plaintext value (startup, once a master key is present). Idempotent.
-pub async fn encrypt_plaintext(pool: &PgPool, f: &FieldCipher) -> Result<Stats, sqlx::Error> {
+pub async fn encrypt_plaintext(pool: &crate::appdb::AppDb, f: &FieldCipher) -> Result<Stats, sqlx::Error> {
     let mut total = Stats::default();
     for c in COLUMNS {
         let s = rewrite(pool, c, |v| if is_envelope_value(c, v) { Ok(None) } else { seal_value(f, c, v).map(Some) }).await?;
@@ -143,7 +143,7 @@ pub async fn encrypt_plaintext(pool: &PgPool, f: &FieldCipher) -> Result<Stats, 
 /// Re-encrypts every value from `old` to `new` (`aperture rekey`). Values already readable
 /// with `new` are skipped, so an interrupted run can be repeated. Fails on a value neither
 /// key can read (nothing of that batch is written).
-pub async fn rekey(pool: &PgPool, old: &FieldCipher, new: &FieldCipher) -> Result<Stats, sqlx::Error> {
+pub async fn rekey(pool: &crate::appdb::AppDb, old: &FieldCipher, new: &FieldCipher) -> Result<Stats, sqlx::Error> {
     let mut total = Stats::default();
     for c in COLUMNS {
         let s = rewrite(pool, c, |v| {
@@ -165,7 +165,7 @@ pub async fn rekey(pool: &PgPool, old: &FieldCipher, new: &FieldCipher) -> Resul
 }
 
 /// Startup: encrypts plaintext rows when the master key is present (logs only).
-pub async fn migrate_on_startup(pool: PgPool, key: std::sync::Arc<crate::vault::MasterKey>) {
+pub async fn migrate_on_startup(pool: crate::appdb::AppDb, key: std::sync::Arc<crate::vault::MasterKey>) {
     match encrypt_plaintext(&pool, key.fields()).await {
         Ok(s) if s.rewritten > 0 => tracing::warn!(rows = s.rewritten, "encrypted existing Ion history / Tesla raw JSON rows"),
         Ok(_) => {}

@@ -299,7 +299,7 @@ export function AskButton() {
     <button
       type="button"
       onClick={() => ask()}
-      className="fixed bottom-[calc(env(safe-area-inset-bottom)+76px)] right-4 z-40 inline-flex items-center gap-2 rounded-full border border-line bg-bg/90 py-2 pl-2.5 pr-4 text-[15px] font-medium shadow-pop backdrop-blur-xl transition-transform hover:scale-[1.03] md:bottom-6 md:right-6"
+      className="fixed bottom-above-island right-4 z-40 inline-flex items-center gap-2 rounded-full border border-line bg-bg/90 py-2 pl-2.5 pr-4 text-[15px] font-medium shadow-pop backdrop-blur-xl transition-transform hover:scale-[1.03] md:bottom-6 md:right-6"
       aria-label="Ask Ion"
       data-ask-button
     >

@@ -25,6 +25,7 @@ const baseSettings: Settings = {
   car_control_reason: 'disabled by environment',
   car_commands: [],
   view_only: false,
+  teslamate_schema: { status: 'ok', checked_at: null, teslamate_schema_version: null, problems: [], affected: [] },
 }
 
 function render(node: ReactNode, settings?: Settings) {

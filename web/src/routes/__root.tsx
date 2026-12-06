@@ -6,6 +6,7 @@ import { stripBase } from '@/lib/base'
 import { session, useSession } from '@/lib/session'
 import { AppProvider } from '@/hooks/app'
 import { AppShell } from '@/components/layout/AppShell'
+import { SetupGate } from '@/components/onboarding/SetupGate'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { EmptyState } from '@/components/ui/states'
 import { Button } from '@/components/ui/button'
@@ -81,14 +82,16 @@ function Root() {
       </>
     )
   return (
-    <AppProvider>
-      <TooltipProvider>
-        <Demo part="banner" />
-        <AppShell>
-          <Outlet />
-        </AppShell>
-        <Demo part="controls" />
-      </TooltipProvider>
-    </AppProvider>
+    <SetupGate>
+      <AppProvider>
+        <TooltipProvider>
+          <Demo part="banner" />
+          <AppShell>
+            <Outlet />
+          </AppShell>
+          <Demo part="controls" />
+        </TooltipProvider>
+      </AppProvider>
+    </SetupGate>
   )
 }

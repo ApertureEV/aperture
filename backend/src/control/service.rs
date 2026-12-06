@@ -9,7 +9,7 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::PgPool;
+
 
 use super::{
     client::{TeslaMateApi, UpstreamError},
@@ -67,7 +67,7 @@ impl std::fmt::Debug for CarControl {
 
 impl CarControl {
     /// The only place a TeslaMateApi client is built (an `egress::internal` client).
-    pub fn new(cfg: TeslaMateApiConfig, pool: Option<PgPool>, no_migrate: bool) -> Result<Self, crate::egress::EgressError> {
+    pub fn new(cfg: TeslaMateApiConfig, pool: Option<crate::appdb::AppDb>, no_migrate: bool) -> Result<Self, crate::egress::EgressError> {
         Ok(Self {
             api: TeslaMateApi::new(&cfg)?,
             cfg,

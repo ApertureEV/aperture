@@ -10,7 +10,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use sqlx::PgPool;
+
 
 use crate::egress::{self, EgressError, Purpose};
 
@@ -237,10 +237,8 @@ const DDL: &[&str] = &[
         PRIMARY KEY (model, model_year))",
 ];
 
-pub async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
-    for q in DDL {
-        sqlx::query(*q).execute(pool).await?;
-    }
+pub async fn ensure_schema(pool: &crate::appdb::AppDb) -> Result<(), sqlx::Error> {
+    crate::db::run_ddl(pool.pg(), DDL).await?;
     Ok(())
 }
 
@@ -249,16 +247,16 @@ pub fn vin_key(vin: &str) -> String {
     Sha256::digest(super::vin::normalize(vin).as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub async fn cached_decode(pool: &PgPool, vin: &str) -> Result<Option<(VpicData, DateTime<Utc>)>, sqlx::Error> {
+pub async fn cached_decode(pool: &crate::appdb::AppDb, vin: &str) -> Result<Option<(VpicData, DateTime<Utc>)>, sqlx::Error> {
     let row: Option<(Value, DateTime<Utc>)> =
         sqlx::query_as("SELECT data, fetched_at FROM aperture.vehicle_vin_decodes WHERE vin_sha256 = $1")
             .bind(vin_key(vin))
-            .fetch_optional(pool)
+            .fetch_optional(pool.pg())
             .await?;
     Ok(row.and_then(|(v, at)| serde_json::from_value(v).ok().map(|d| (d, at))))
 }
 
-pub async fn store_decode(pool: &PgPool, vin: &str, d: &VpicData) -> Result<DateTime<Utc>, sqlx::Error> {
+pub async fn store_decode(pool: &crate::appdb::AppDb, vin: &str, d: &VpicData) -> Result<DateTime<Utc>, sqlx::Error> {
     let now = Utc::now();
     sqlx::query(
         "INSERT INTO aperture.vehicle_vin_decodes (vin_sha256, data, fetched_at) VALUES ($1, $2, $3) \
@@ -267,22 +265,22 @@ pub async fn store_decode(pool: &PgPool, vin: &str, d: &VpicData) -> Result<Date
     .bind(vin_key(vin))
     .bind(serde_json::to_value(d).unwrap_or(Value::Null))
     .bind(now)
-    .execute(pool)
+    .execute(pool.pg())
     .await?;
     Ok(now)
 }
 
-pub async fn cached_recalls(pool: &PgPool, model: &str, year: i32) -> Result<Option<(Vec<Recall>, DateTime<Utc>)>, sqlx::Error> {
+pub async fn cached_recalls(pool: &crate::appdb::AppDb, model: &str, year: i32) -> Result<Option<(Vec<Recall>, DateTime<Utc>)>, sqlx::Error> {
     let row: Option<(Value, DateTime<Utc>)> =
         sqlx::query_as("SELECT items, fetched_at FROM aperture.vehicle_recalls WHERE model = $1 AND model_year = $2")
             .bind(model)
             .bind(year)
-            .fetch_optional(pool)
+            .fetch_optional(pool.pg())
             .await?;
     Ok(row.and_then(|(v, at)| serde_json::from_value(v).ok().map(|d| (d, at))))
 }
 
-pub async fn store_recalls(pool: &PgPool, model: &str, year: i32, items: &[Recall]) -> Result<DateTime<Utc>, sqlx::Error> {
+pub async fn store_recalls(pool: &crate::appdb::AppDb, model: &str, year: i32, items: &[Recall]) -> Result<DateTime<Utc>, sqlx::Error> {
     let now = Utc::now();
     sqlx::query(
         "INSERT INTO aperture.vehicle_recalls (model, model_year, items, fetched_at) VALUES ($1, $2, $3, $4) \
@@ -292,7 +290,7 @@ pub async fn store_recalls(pool: &PgPool, model: &str, year: i32, items: &[Recal
     .bind(year)
     .bind(serde_json::to_value(items).unwrap_or(Value::Null))
     .bind(now)
-    .execute(pool)
+    .execute(pool.pg())
     .await?;
     Ok(now)
 }

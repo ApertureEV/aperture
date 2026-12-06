@@ -81,7 +81,7 @@ fn digest(token: &str) -> [u8; 32] {
 pub async fn verify(st: &AppState, token: &str) -> Result<Option<McpCaller>, AppError> {
     let Some(id) = token_id(token) else { return Ok(None) };
     let d = digest(token);
-    let pool = st.pool()?;
+    let pool = st.app_pool()?;
     if let Some((cid, name)) = st.ai.cached_token(&d) {
         // Revocation must win over the cache: a cheap indexed lookup.
         if store::active_client(pool, &cid).await?.is_some() {
@@ -111,7 +111,7 @@ pub async fn guard(State(st): State<AppState>, mut req: Request, next: Next) -> 
     if !AiSettings::load(&st.kv).await.mcp_enabled {
         return AppError::new(StatusCode::NOT_FOUND, "mcp_disabled", "the MCP server is turned off in Settings").into_response();
     }
-    let Some(pool) = st.db.as_ref() else { return AppError::db_unavailable().into_response() };
+    let Some(pool) = st.app_db.as_ref() else { return AppError::db_unavailable().into_response() };
     if !st.ai.ensure_schema(pool, st.cfg.no_migrate).await {
         return AppError::new(StatusCode::SERVICE_UNAVAILABLE, "ai_storage_unavailable", "AI tables are not available").into_response();
     }

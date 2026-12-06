@@ -20,7 +20,7 @@ pub fn all() -> Vec<Arc<dyn Tool>> {
 
 async fn known_car(ctx: &ToolCtx, car_id: Option<i64>) -> Result<i64, ToolError> {
     let car = ctx.car(car_id).await?;
-    if let Some(pool) = &ctx.st.db
+    if let Some(pool) = ctx.st.db()
         && !db::cars::exists(pool, car).await?
     {
         return Err(ToolError::NotFound(format!("car {car}")));

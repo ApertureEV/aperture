@@ -134,20 +134,16 @@ pub fn with_nominal(mut h: BatteryHealth, nominal_kwh: Option<f64>) -> BatteryHe
     h
 }
 
-/// `cars.efficiency` (kWh per rated km).
+/// kWh per rated km: `cars.efficiency` with fallbacks, see [`crate::db::cars::efficiency`].
 pub async fn car_efficiency(pool: &PgPool, car_id: i64) -> Result<Option<f64>, sqlx::Error> {
-    Ok(sqlx::query_scalar::<_, Option<f64>>("SELECT efficiency::float8 FROM cars WHERE id = $1")
-        .bind(car_id)
-        .fetch_optional(pool)
-        .await?
-        .flatten())
+    crate::db::cars::efficiency(pool, car_id).await
 }
 
 /// Battery health against the nominal capacity of the car's spec (vehicle profile), falling
 /// back to the estimated baseline.
-pub async fn battery_health(pool: &PgPool, car_id: i64) -> Result<BatteryHealth, sqlx::Error> {
+pub async fn battery_health(pool: &PgPool, app: Option<&crate::appdb::AppDb>, car_id: i64) -> Result<BatteryHealth, sqlx::Error> {
     let h = estimate(pool, car_id).await?;
-    let nominal = crate::vehicle::profile(pool, car_id).await?.and_then(|p| p.nominal_capacity_kwh());
+    let nominal = crate::vehicle::profile(pool, app, car_id).await?.and_then(|p| p.nominal_capacity_kwh());
     Ok(with_nominal(h, nominal))
 }
 

@@ -38,6 +38,7 @@ describe('units', () => {
       car_control_reason: 'disabled by environment',
       car_commands: [],
       view_only: false,
+      teslamate_schema: { status: 'ok', checked_at: null, teslamate_schema_version: null, problems: [], affected: [] },
     })
     expect(u).toEqual({ length: 'mi', temp: 'F', preferredRange: 'ideal', currency: 'EUR' })
   })

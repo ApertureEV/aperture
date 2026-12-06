@@ -24,6 +24,8 @@ kinds of destination, and the limit is enforced in code by `backend/src/egress.r
 | Cloudflare Access keys | external | `https://<team>.cloudflareaccess.com` (port 443) | `APERTURE_AUTH=cloudflare_access` |
 | Notifications (ntfy / webhook) | internal | private addresses on the Docker network | a notification URL is saved |
 | TeslaMateApi | internal | private addresses on the Docker network | a TeslaMateApi URL is saved |
+| MyTeslaMate (TeslaMate API mirror) | external | `https://<instance>.api.myteslamate.com` (port 443), only the one selected host (`APERTURE_TMAPI_URL`, or the URL saved in Settings → MyTeslaMate); the in-app Test may reach the validated host under test | `APERTURE_SOURCE=teslamateapi` with a MyTeslaMate URL, or a MyTeslaMate config saved in the app (sends the Basic/Bearer credential; reads your TeslaMate data) |
+| TeslaMateApi mirror: self-hosted | internal | private addresses on the Docker network | `APERTURE_SOURCE=teslamateapi` with a private URL, or one saved in the app |
 
 - Only the AI provider selected in settings is active. A client for any other provider can't be built, and an existing
   one stops sending when the selection changes. External providers have no configurable base URL.

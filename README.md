@@ -44,8 +44,10 @@ internet route, and a separate allowlist proxy handles any outbound traffic.
 ```sh
 git clone https://github.com/ApertureEV/aperture.git && cd aperture/deploy/compose
 cp .env.example .env && cp ../../egress-proxy/allowlist.example.toml allowlist.toml
+chmod 644 allowlist.toml   # the egress proxy (UID 65532) must be able to read it
 mkdir -p state tiles secrets && sudo chown 65532:65532 state && $EDITOR .env allowlist.toml
 docker run --rm ghcr.io/apertureev/aperture keygen > secrets/master.key && chmod 600 secrets/master.key && sudo chown 65532:65532 secrets/master.key
+openssl rand -hex 32 > secrets/aperture_db_password && sudo chown 999:65532 secrets/aperture_db_password && chmod 440 secrets/aperture_db_password
 docker compose -f compose.yml -f compose.tailscale.yml up -d     # or compose.pangolin.yml / compose.cloudflare.yml
 ```
 
@@ -53,7 +55,23 @@ Then, in your TeslaMate folder, add `deploy/compose/teslamate.override.yml` as `
 create the read-only DB role from [`deploy/sql/aperture-role.sql`](deploy/sql/aperture-role.sql), and run
 `docker compose up -d`. Full steps and checks: [`deploy/compose/README.md`](deploy/compose/README.md).
 
+### Aperture's database
+
+Aperture keeps its own data (settings, schedules, cost sources, Ion history, caches) in its own Postgres,
+`aperture-db`, not in TeslaMate's database, so TeslaMate's backup and restore never trip over it. TeslaMate's
+database only gets the edits TeslaMate's own UI can make (geofences, session costs, geofence assignments).
+Upgrading from a version that kept an `aperture` schema in TeslaMate's database: create
+`secrets/aperture_db_password` and restart; the data is copied over once, automatically. When Aperture looks right,
+remove the old schema with `aperture drop-legacy-schema --yes`. **Back up both databases** (and `state/`, and the
+master key separately). Details: [deploy/compose/README.md](deploy/compose/README.md#apertures-database) and
+[docs/API.md](docs/API.md) ("Aperture's database").
+
 Prefer fewer moving parts? [`deploy/basic/`](deploy/basic/README.md) is one container plus Tailscale, with less isolation.
+
+Use **MyTeslaMate** instead of your own TeslaMate? Start with `compose.myteslamate.yml` and Aperture asks "Where is
+your TeslaMate?" on first open: paste your MyTeslaMate TeslaMate API endpoint and password, test, save, and it imports
+your history (no restart). Optional pay-as-you-go API Access adds what Tesla billed for Supercharger sessions. Guide:
+[docs/MYTESLAMATE.md](docs/MYTESLAMATE.md).
 
 ## Configuration and security
 
@@ -90,7 +108,7 @@ Later releases verify with the command above as is.
 cd web && pnpm install && pnpm dev:mock                    # frontend on the Austin demo data
 cd web && pnpm build:demo && pnpm smoke:demo               # the Pages demo build and its smoke test
 cd backend && scripts/test-db.sh up                        # throwaway seeded Postgres for backend tests
-APERTURE_AUTH=none DATABASE_URL=postgres://... cargo run   # backend
+APERTURE_AUTH=none DATABASE_URL=postgres://... APERTURE_DB_URL=postgres://... cargo run   # backend
 ```
 
 Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) · Docs: [github.com/ApertureEV/docs](https://github.com/ApertureEV/docs) · License: [MIT](LICENSE)

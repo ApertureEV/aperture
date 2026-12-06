@@ -133,18 +133,18 @@ fn first_day(d: &[DriveSummary]) -> Option<chrono::NaiveDate> {
 }
 
 /// CO₂ and money saved vs the comparison gas car (per-drive weekly prices).
-pub async fn savings(pool: &PgPool, kv: &KvStore, car_id: i64, w: Window, s: &InsightSettings) -> Result<savings::Savings, sqlx::Error> {
+pub async fn savings(pool: &PgPool, app: Option<&crate::appdb::AppDb>, kv: &KvStore, car_id: i64, w: Window, s: &InsightSettings) -> Result<savings::Savings, sqlx::Error> {
     let rk = db::range_kind(pool).await?;
     let d = drives_in(pool, rk, car_id, w).await?;
     let c = charges_in(pool, rk, car_id, w).await?;
     let costed: Vec<savings::CostedKwh> =
         c.iter().map(|c| savings::CostedKwh { kwh: vampire::grid_kwh(c.energy_added_kwh, c.energy_used_kwh), cost: c.cost }).collect();
-    let fuel = crate::fuel::context(pool, kv, Some(car_id), s, first_day(&d)).await;
+    let fuel = crate::fuel::context(pool, app, kv, Some(car_id), s, first_day(&d)).await;
     Ok(savings::compute(car_id, w, &recap::drive_km(&d), &costed, s, &fuel))
 }
 
 /// Monthly report or yearly recap.
-pub async fn recap(pool: &PgPool, kv: &KvStore, car_id: i64, period: Period, s: &InsightSettings) -> Result<recap::Recap, sqlx::Error> {
+pub async fn recap(pool: &PgPool, app: Option<&crate::appdb::AppDb>, kv: &KvStore, car_id: i64, period: Period, s: &InsightSettings) -> Result<recap::Recap, sqlx::Error> {
     let (from, to) = period.bounds();
     let w = (Some(from), Some(to));
     let rk = db::range_kind(pool).await?;
@@ -157,7 +157,7 @@ pub async fn recap(pool: &PgPool, kv: &KvStore, car_id: i64, period: Period, s: 
     };
     let idle = idle_data(pool, car_id, w).await?;
     let idle_kwh: f64 = idle.periods.iter().filter_map(|p| p.energy_kwh).filter(|e| *e > 0.0).sum();
-    let fuel = crate::fuel::context(pool, kv, Some(car_id), s, first_day(&d)).await;
+    let fuel = crate::fuel::context(pool, app, kv, Some(car_id), s, first_day(&d)).await;
     Ok(recap::compute(car_id, period, &d, &c, &trips, idle_kwh, s, &fuel))
 }
 

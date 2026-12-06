@@ -34,7 +34,7 @@ function TripPage() {
             <div className="mb-1 text-xs font-semibold uppercase tracking-[0.02em] text-muted">
               {shortDate(t.start_date)} → {shortDate(t.end_date)}
             </div>
-            <h2 className="truncate text-[32px] font-semibold leading-tight tracking-[-0.02em] md:text-[40px]">{tripTitle(t)}</h2>
+            <h2 className="break-words text-pretty text-[32px] font-semibold leading-tight tracking-[-0.02em] md:text-[40px]">{tripTitle(t)}</h2>
           </div>
         ) : (
           <Skeleton className="mt-3 h-10 w-72" />
@@ -49,7 +49,7 @@ function TripBody({ t, units }: { t: TripDetail; units: Units }) {
   return (
     <>
       <TripMap t={t} />
-      <section className="grid grid-cols-2 gap-5 lg:grid-cols-5">
+      <section className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-5">
         <StatTile label="Distance" value={distance(t.distance_km, units.length)} format={(v) => num(v)} unit={distanceLabel(units.length)} sub={`${t.drives} drives`} />
         <StatTile label="Duration" value={t.duration_min} format={(v) => duration(v)} sub={`${duration(t.driving_min)} driving`} />
         <StatTile label="Energy" value={t.energy_kwh} format={(v) => num(v, 1)} unit="kWh" sub={t.efficiency_wh_km != null ? `${num(efficiency(t.efficiency_wh_km, units.length))} ${effLabel(units.length)}` : undefined} />

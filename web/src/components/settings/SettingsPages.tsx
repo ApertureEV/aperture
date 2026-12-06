@@ -3,7 +3,8 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, lazy, Suspense, type ReactNode } from 'react'
 import { Hexagon, LogOut, NavArrowLeft, Search, ShieldCheck, Xmark } from 'iconoir-react'
 import { api } from '@/api/client'
-import { useHealth, useMe, useSecurity, useSettings, useUpdateSettings } from '@/api/queries'
+import { FEATURE_LABEL, featureList } from '@/components/layout/SchemaBanner'
+import { useHealth, useMe, useMirrorProvider, useMirrorStatus, useSecurity, useSettings, useUpdateSettings } from '@/api/queries'
 import type { AppSettings } from '@/api/types'
 import { useApp } from '@/hooks/app'
 import { gsap, useReducedMotion } from '@/hooks/useMotion'
@@ -15,7 +16,7 @@ import { ErrorState } from '@/components/ui/states'
 import { ViewOnlyFieldset, ViewOnlyNote, useViewOnly } from '@/components/common/ViewOnly'
 import { money } from '@/lib/format'
 import { canSignOut, signOut, ssoProviderName } from '@/lib/session'
-import { ROOT_GROUPS, hasAdvanced, searchSettings, section, sectionPath, trail, type SectionDef, type SectionId } from '@/lib/settingsNav'
+import { hasAdvanced, hiddenSections, rootGroups, searchSettings, section, sectionPath, trail, type SectionDef, type SectionId } from '@/lib/settingsNav'
 import { blocked as blockedState, BLOCKED_PILL } from '@/lib/ultraSecure'
 import { cn } from '@/lib/utils'
 import { DcfcSection } from './DcfcSection'
@@ -26,6 +27,9 @@ import { ParkingSection } from './ParkingSection'
 import { PrivacySection } from './PrivacySection'
 import { VehicleSection } from './VehicleSection'
 import { TeslaFleetSection } from './TeslaFleetSection'
+import { DataSourceSection } from './DataSourceSection'
+import { MyTeslaMateSection } from './MyTeslaMateSection'
+import { sourceName } from '@/lib/mirror'
 import { AdvancedRow, BlockedPill, NavRow, SaveState, SettingsGroup, SettingsRow } from './ios'
 
 const CURRENCIES = ['USD', 'EUR', 'GBP', 'CHF', 'NOK', 'SEK', 'DKK', 'PLN', 'CAD', 'AUD', 'NZD', 'JPY', 'CNY', 'KRW', 'INR', 'BRL', 'MXN', 'ZAR']
@@ -108,7 +112,8 @@ function useHighlight(hl: string | undefined) {
 
 export function SettingsRoot() {
   const [q, setQ] = useState('')
-  const results = useMemo(() => searchSettings(q), [q])
+  const provider = useMirrorProvider()
+  const results = useMemo(() => searchSettings(q, 12, hiddenSections(provider)), [q, provider])
   return (
     <Reveal className="mx-auto max-w-2xl space-y-7" data-settings-root>
       <PageTitle />
@@ -175,6 +180,7 @@ export function SearchResults({ query, results }: { query: string; results: Retu
 function RootList() {
   const me = useMe()
   const sec = useSecurity()
+  const groups = rootGroups(useMirrorProvider())
   const b = blockedState(sec.data)
   const detail = (s: SectionDef): ReactNode => {
     if (s.id === 'privacy' && b.ultra) return 'Ultra Secure Mode is on'
@@ -182,7 +188,7 @@ function RootList() {
   }
   return (
     <div className="space-y-7">
-      {ROOT_GROUPS.map((ids, i) =>
+      {groups.map((ids, i) =>
         ids[0] === 'account' ? (
           <SettingsGroup key="account">
             <Link to="/settings/$section" params={{ section: 'account' }} className="flex items-center gap-4 px-4 py-3.5 transition-colors hover:bg-elev-hover" data-setting="account.user">
@@ -289,6 +295,10 @@ function Page({ id, advanced }: { id: SectionId; advanced: boolean }) {
       return <PrivacySection advanced={advanced} />
     case 'remote':
       return <RemotePage />
+    case 'source':
+      return <DataSourceSection />
+    case 'myteslamate':
+      return <MyTeslaMateSection />
     case 'tesla':
       return <TeslaFleetSection part={part} />
     case 'about':
@@ -487,6 +497,7 @@ function RemotePage() {
 function AboutPage() {
   const h = useHealth()
   const d = h.data
+  const mirror = useMirrorStatus(d?.source === 'teslamateapi').data
   const ok = (v: boolean) => <span className={cn('text-[15px]', v ? 'text-ok' : 'text-danger')}>{v ? 'Connected' : 'Down'}</span>
   return (
     <>
@@ -504,13 +515,21 @@ function AboutPage() {
               <span className={cn('text-[15px]', d?.status === 'ok' ? 'text-ok' : 'text-warn')}>{d ? (d.status === 'ok' ? 'All systems normal' : 'Degraded') : '—'}</span>
             </SettingsRow>
             <SettingsRow label="Database">{d ? ok(d.db) : null}</SettingsRow>
-            <SettingsRow label="MQTT">{d ? ok(d.mqtt) : null}</SettingsRow>
-            <SettingsRow label="TeslaMate schema">
+            {d?.source === 'teslamateapi' ? (
+              <SettingsRow label="MQTT">
+                <span className="text-[15px] text-muted">Not used ({sourceName(mirror)})</span>
+              </SettingsRow>
+            ) : (
+              <SettingsRow label="MQTT">{d ? ok(d.mqtt) : null}</SettingsRow>
+            )}
+            <SettingsRow sid="about.schema" label="TeslaMate schema">
               <span className="font-mono text-[13px] text-muted">{d?.teslamate_schema_version ?? '—'}</span>
+              {d?.teslamate_schema === 'mismatch' ? <span className="ml-2 text-[15px] text-warn">Changed</span> : null}
             </SettingsRow>
           </>
         )}
       </SettingsGroup>
+      <SchemaProblems />
       <SettingsGroup footer="Compare the egress fingerprint with the release notes to check your build.">
         <SettingsRow sid="about.fingerprint" label="Egress fingerprint" stack hint={<span className="break-all font-mono text-[12px]">{d?.egress?.fingerprint ?? '—'}</span>} />
       </SettingsGroup>
@@ -520,6 +539,24 @@ function AboutPage() {
         <NavRow sid="about.github" href={REPO_URL} icon="plug" tone="muted" label="GitHub" detail="ApertureEV/aperture" />
       </SettingsGroup>
     </>
+  )
+}
+
+/** What the TeslaMate schema check found missing (only when it found something). */
+function SchemaProblems() {
+  const r = useSettings().data?.teslamate_schema
+  if (r?.status !== 'mismatch') return null
+  return (
+    <SettingsGroup
+      title="TeslaMate schema"
+      footer={`${featureList(r.affected)} may not load. A TeslaMate update probably changed its database; update Aperture, or check the database user's permissions for “privilege” items.`}
+    >
+      {r.problems.map((p) => (
+        <SettingsRow key={`${p.kind}:${p.object}`} label={p.object} hint={p.features.map((f) => FEATURE_LABEL[f]).join(', ')}>
+          <span className="text-[13px] text-muted">{p.kind === 'enum_value' ? 'enum value' : p.kind} missing</span>
+        </SettingsRow>
+      ))}
+    </SettingsGroup>
   )
 }
 

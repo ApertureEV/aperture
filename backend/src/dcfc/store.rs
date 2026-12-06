@@ -1,13 +1,19 @@
-//! Aperture-owned tables for the DCFC integration (schema `aperture`), plus
-//! the only TeslaMate write it makes: `charging_processes.cost`, and only when
-//! it is still NULL (apply) or still equal to the value we wrote (undo).
+//! Aperture-owned tables for the DCFC integration (schema `aperture`, in Aperture's database),
+//! plus the only TeslaMate write it makes: `charging_processes.cost`, and only when
+//! it is still NULL (apply) or still equal to the value we wrote (undo). The two databases
+//! are never joined: Aperture's rows are read first and passed to TeslaMate's query as arrays.
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::Serialize;
-use sqlx::{PgPool, Postgres, Row, Transaction};
+use sqlx::{PgPool, Row};
 
 use super::model::{Station, StationDetail};
-use crate::{db::charges::ChargeSummary, fuel::fx::FxConverted, time::Ts};
+use crate::{
+    appdb::{AppDb, CommitOrder, Tx2},
+    db::charges::ChargeSummary,
+    fuel::fx::FxConverted,
+    time::Ts,
+};
 
 pub const CACHE_TTL_HOURS: i64 = 24;
 /// Sessions retried at most this many times (nightly).
@@ -60,10 +66,8 @@ const DDL: &[&str] = &[
     "ALTER TABLE aperture.price_suggestions ADD COLUMN IF NOT EXISTS converted_cost numeric(14,2)",
 ];
 
-pub async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
-    for q in DDL {
-        sqlx::query(*q).execute(pool).await?;
-    }
+pub async fn ensure_schema(pool: &AppDb) -> Result<(), sqlx::Error> {
+    crate::db::run_ddl(pool.pg(), DDL).await?;
     Ok(())
 }
 
@@ -89,27 +93,42 @@ pub struct SessionRow {
 /// `cost IS NULL`, no priced geofence, and no suggestion yet. `retry` selects
 /// sessions that failed before (up to [`MAX_ATTEMPTS`], last try ≥ 20 h ago);
 /// otherwise only sessions never tried. Newest first.
-pub async fn candidates(pool: &PgPool, retry: bool, limit: i64, only: Option<i64>) -> Result<Vec<SessionRow>, sqlx::Error> {
-    let attempt_cond = match (only, retry) {
-        (Some(_), _) => "true",
-        (None, false) => "a.charge_id IS NULL",
-        (None, true) => "a.charge_id IS NOT NULL AND a.attempts < $2 AND a.last_attempt_at < now() - interval '20 hours'",
-    };
-    // Geofences with an enabled time-of-use schedule are priced by Aperture, not DCFC Tracker.
-    let mut conn = pool.acquire().await?;
+pub async fn candidates(pool: &PgPool, app: &AppDb, retry: bool, limit: i64, only: Option<i64>) -> Result<Vec<SessionRow>, sqlx::Error> {
+    // Aperture's side first (its own database): what to leave out, and which sessions were tried.
+    let mut conn = app.pg().acquire().await?;
     let tariffs = crate::tariff::store::table_exists(&mut conn).await?;
     let tesla = crate::fleet::store::table_exists(&mut conn).await?;
-    drop(conn);
-    // Sessions with a Tesla bill (any status) get their price from Tesla, not DCFC Tracker.
-    let tesla_cond = if tesla {
-        "AND NOT EXISTS (SELECT 1 FROM aperture.tesla_charging_sessions t WHERE t.charge_id = cp.id)"
+    // Sessions with a Tesla bill (any status) get their price from Tesla, not DCFC Tracker;
+    // sessions that already have a suggestion are done.
+    let mut excluded: Vec<i64> =
+        sqlx::query_scalar("SELECT charge_id FROM aperture.price_suggestions").fetch_all(&mut *conn).await?;
+    if tesla {
+        excluded.extend(
+            sqlx::query_scalar::<_, i64>("SELECT DISTINCT charge_id FROM aperture.tesla_charging_sessions WHERE charge_id IS NOT NULL")
+                .fetch_all(&mut *conn)
+                .await?,
+        );
+    }
+    // Geofences with an enabled time-of-use schedule are priced by Aperture, not DCFC Tracker.
+    let scheduled: Vec<i64> = if tariffs {
+        sqlx::query_scalar("SELECT geofence_id FROM aperture.geofence_tariffs WHERE enabled").fetch_all(&mut *conn).await?
     } else {
-        ""
+        Vec::new()
     };
-    let tariff_cond = if tariffs {
-        "AND NOT EXISTS (SELECT 1 FROM aperture.geofence_tariffs t WHERE t.geofence_id = cp.geofence_id AND t.enabled)"
-    } else {
-        ""
+    // Earlier attempts: every tried session, and those due for a retry.
+    let attempts: Vec<(i64, bool)> = sqlx::query_as(
+        "SELECT charge_id, (attempts < $1 AND last_attempt_at < now() - interval '20 hours') FROM aperture.dcfc_attempts",
+    )
+    .bind(MAX_ATTEMPTS)
+    .fetch_all(&mut *conn)
+    .await?;
+    drop(conn);
+    let tried: Vec<i64> = attempts.iter().map(|a| a.0).collect();
+    let due: Vec<i64> = attempts.iter().filter(|a| a.1).map(|a| a.0).collect();
+    let attempt_cond = match (only, retry) {
+        (Some(_), _) => "true",
+        (None, false) => "NOT (cp.id::int8 = ANY($5))",
+        (None, true) => "cp.id::int8 = ANY($6)",
     };
     let sql = crate::sqlf!(
         "SELECT cp.id::int8 AS id, cp.start_date, cp.end_date, cp.duration_min::float8 AS duration_min, \
@@ -126,17 +145,26 @@ pub async fn candidates(pool: &PgPool, retry: bool, limit: i64, only: Option<i64
                   max(ch.charger_power)::float8 AS power_max \
            FROM charges ch WHERE ch.charging_process_id = cp.id AND ch.charger_power > 0 \
          ) agg ON true \
-         LEFT JOIN aperture.dcfc_attempts a ON a.charge_id = cp.id \
          WHERE cp.cost IS NULL AND cp.end_date IS NOT NULL \
            AND agg.n > 0 AND (agg.fc OR COALESCE(agg.phases, 0) = 0) \
-           AND (g.id IS NULL OR (g.cost_per_unit IS NULL AND g.session_fee IS NULL)) {tariff_cond} {tesla_cond} \
+           AND (g.id IS NULL OR (g.cost_per_unit IS NULL AND g.session_fee IS NULL)) \
+           AND (cp.geofence_id IS NULL OR NOT (cp.geofence_id::int8 = ANY($4))) \
+           AND NOT (cp.id::int8 = ANY($2)) \
            AND p.latitude IS NOT NULL AND p.longitude IS NOT NULL \
-           AND NOT EXISTS (SELECT 1 FROM aperture.price_suggestions s WHERE s.charge_id = cp.id) \
-           AND ($3::int8 IS NULL OR cp.id = $3) AND $2::int4 IS NOT NULL \
+           AND ($3::int8 IS NULL OR cp.id = $3) \
+           AND $5::int8[] IS NOT NULL AND $6::int8[] IS NOT NULL \
            AND {attempt_cond} \
          ORDER BY cp.start_date DESC LIMIT $1"
     );
-    let rows = sqlx::query(sql).bind(limit).bind(MAX_ATTEMPTS).bind(only).fetch_all(pool).await?;
+    let rows = sqlx::query(sql)
+        .bind(limit)
+        .bind(&excluded)
+        .bind(only)
+        .bind(&scheduled)
+        .bind(&tried)
+        .bind(&due)
+        .fetch_all(pool)
+        .await?;
     rows.iter()
         .map(|r| {
             Ok(SessionRow {
@@ -156,7 +184,7 @@ pub async fn candidates(pool: &PgPool, retry: bool, limit: i64, only: Option<i64
         .collect()
 }
 
-pub async fn record_attempt(pool: &PgPool, charge_id: i64, outcome: &str) -> Result<(), sqlx::Error> {
+pub async fn record_attempt(pool: &AppDb, charge_id: i64, outcome: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO aperture.dcfc_attempts (charge_id, attempts, last_attempt_at, outcome) VALUES ($1, 1, now(), $2) \
          ON CONFLICT (charge_id) DO UPDATE SET attempts = aperture.dcfc_attempts.attempts + 1, \
@@ -164,26 +192,26 @@ pub async fn record_attempt(pool: &PgPool, charge_id: i64, outcome: &str) -> Res
     )
     .bind(charge_id)
     .bind(outcome)
-    .execute(pool)
+    .execute(pool.pg())
     .await?;
     Ok(())
 }
 
 // ------------------------------------------------------------------- caches
 
-pub async fn cached_search(pool: &PgPool, key: &str) -> Result<Option<Vec<Station>>, sqlx::Error> {
+pub async fn cached_search(pool: &AppDb, key: &str) -> Result<Option<Vec<Station>>, sqlx::Error> {
     let ids: Option<Vec<String>> = sqlx::query_scalar(
         "SELECT station_ids FROM aperture.dcfc_searches WHERE key = $1 AND fetched_at > now() - make_interval(hours => $2)",
     )
     .bind(key)
     .bind(CACHE_TTL_HOURS as i32)
-    .fetch_optional(pool)
+    .fetch_optional(pool.pg())
     .await?;
     let Some(ids) = ids else { return Ok(None) };
     let rows: Vec<serde_json::Value> =
         sqlx::query_scalar("SELECT summary FROM aperture.dcfc_stations WHERE id = ANY($1) AND summary IS NOT NULL")
             .bind(&ids)
-            .fetch_all(pool)
+            .fetch_all(pool.pg())
             .await?;
     if rows.len() != ids.len() {
         return Ok(None);
@@ -191,8 +219,8 @@ pub async fn cached_search(pool: &PgPool, key: &str) -> Result<Option<Vec<Statio
     Ok(Some(rows.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect()))
 }
 
-pub async fn store_search(pool: &PgPool, key: &str, stations: &[Station]) -> Result<(), sqlx::Error> {
-    let mut tx = pool.begin().await?;
+pub async fn store_search(pool: &AppDb, key: &str, stations: &[Station]) -> Result<(), sqlx::Error> {
+    let mut tx = pool.pg().begin().await?;
     for s in stations {
         sqlx::query(
             "INSERT INTO aperture.dcfc_stations (id, summary, summary_at) VALUES ($1, $2, now()) \
@@ -215,26 +243,26 @@ pub async fn store_search(pool: &PgPool, key: &str, stations: &[Station]) -> Res
     tx.commit().await
 }
 
-pub async fn cached_detail(pool: &PgPool, id: &str) -> Result<Option<StationDetail>, sqlx::Error> {
+pub async fn cached_detail(pool: &AppDb, id: &str) -> Result<Option<StationDetail>, sqlx::Error> {
     let v: Option<serde_json::Value> = sqlx::query_scalar(
         "SELECT detail FROM aperture.dcfc_stations WHERE id = $1 AND detail IS NOT NULL \
          AND detail_at > now() - make_interval(hours => $2)",
     )
     .bind(id)
     .bind(CACHE_TTL_HOURS as i32)
-    .fetch_optional(pool)
+    .fetch_optional(pool.pg())
     .await?;
     Ok(v.and_then(|v| serde_json::from_value(v).ok()))
 }
 
-pub async fn store_detail(pool: &PgPool, d: &StationDetail) -> Result<(), sqlx::Error> {
+pub async fn store_detail(pool: &AppDb, d: &StationDetail) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO aperture.dcfc_stations (id, detail, detail_at) VALUES ($1, $2, now()) \
          ON CONFLICT (id) DO UPDATE SET detail = EXCLUDED.detail, detail_at = now()",
     )
     .bind(&d.station.id)
     .bind(serde_json::to_value(d).unwrap_or_default())
-    .execute(pool)
+    .execute(pool.pg())
     .await?;
     Ok(())
 }
@@ -375,21 +403,25 @@ fn read(r: &sqlx::postgres::PgRow) -> Result<PriceSuggestion, sqlx::Error> {
     })
 }
 
-pub async fn get(pool: &PgPool, charge_id: i64) -> Result<Option<PriceSuggestion>, sqlx::Error> {
+pub async fn get(pool: &AppDb, charge_id: i64) -> Result<Option<PriceSuggestion>, sqlx::Error> {
     let sql = crate::sqlf!("{SELECT} WHERE charge_id = $1");
-    sqlx::query(sql).bind(charge_id).fetch_optional(pool).await?.as_ref().map(read).transpose()
+    sqlx::query(sql).bind(charge_id).fetch_optional(pool.pg()).await?.as_ref().map(read).transpose()
 }
 
 /// Inserts a suggestion. With `auto`, also writes the cost in the same
 /// transaction — only if the session's cost is still NULL. Returns the stored
 /// status, or `None` when auto-apply found a cost already set (nothing stored).
-pub async fn insert(pool: &PgPool, s: &NewSuggestion, auto: bool) -> Result<Option<Status>, sqlx::Error> {
-    let mut tx = pool.begin().await?;
+///
+/// Two databases: TeslaMate's cost commits first. A crash in between leaves a priced
+/// session without a suggestion row; it is no longer a candidate (its cost is set), so
+/// nothing is priced twice.
+pub async fn insert(pool: &PgPool, app: &AppDb, s: &NewSuggestion, auto: bool) -> Result<Option<Status>, sqlx::Error> {
+    let mut tx = Tx2::begin(pool, app).await?;
     let status = if auto {
         let r = sqlx::query("UPDATE charging_processes SET cost = $1::numeric WHERE id = $2 AND cost IS NULL")
             .bind(s.applied_value())
             .bind(s.charge_id)
-            .execute(&mut *tx)
+            .execute(tx.tm())
             .await?;
         if r.rows_affected() != 1 {
             tx.rollback().await?;
@@ -425,9 +457,9 @@ pub async fn insert(pool: &PgPool, s: &NewSuggestion, auto: bool) -> Result<Opti
     .bind(s.converted.as_ref().map(|c| c.rate))
     .bind(s.converted.as_ref().map(|c| c.date))
     .bind(s.converted.as_ref().map(|c| c.cost))
-    .execute(&mut *tx)
+    .execute(tx.app())
     .await?;
-    tx.commit().await?;
+    tx.commit(CommitOrder::TmFirst).await?;
     Ok(Some(status))
 }
 
@@ -443,23 +475,33 @@ pub enum ActionError {
 }
 
 /// Accept: writes the suggested cost if the session's cost is still NULL.
-pub async fn accept(pool: &PgPool, charge_id: i64) -> Result<Result<PriceSuggestion, ActionError>, sqlx::Error> {
-    let mut tx = pool.begin().await?;
+pub async fn accept(pool: &PgPool, app: &AppDb, charge_id: i64) -> Result<Result<PriceSuggestion, ActionError>, sqlx::Error> {
+    let mut tx = Tx2::begin(pool, app).await?;
     if let Err(e) = accept_in(&mut tx, charge_id).await? {
         return Ok(Err(e));
     }
-    tx.commit().await?;
-    Ok(get(pool, charge_id).await?.ok_or(ActionError::NotFound))
+    tx.commit(ACCEPT_COMMIT_ORDER).await?;
+    Ok(get(app, charge_id).await?.ok_or(ActionError::NotFound))
 }
 
+/// Two databases, accept: TeslaMate's cost first. A crash in between leaves the cost set and
+/// the suggestion `pending`; accepting again answers "cost already set", rejecting works.
+/// (The other order could leave an `accepted` suggestion whose cost was never written.)
+pub const ACCEPT_COMMIT_ORDER: CommitOrder = CommitOrder::TmFirst;
+
+/// Two databases, undo: the suggestion first. A crash in between leaves it `undone` with the
+/// cost still set, which the user can clear or edit; the other order could leave an
+/// `accepted` suggestion whose cost is already gone (neither undo nor accept would work).
+pub const UNDO_COMMIT_ORDER: CommitOrder = CommitOrder::AppFirst;
+
 /// [`accept`] inside a caller's transaction. Returns the written cost.
-pub async fn accept_in(tx: &mut Transaction<'_, Postgres>, charge_id: i64) -> Result<Result<f64, ActionError>, sqlx::Error> {
+pub async fn accept_in(tx: &mut Tx2, charge_id: i64) -> Result<Result<f64, ActionError>, sqlx::Error> {
     let row: Option<(String, f64)> =
         sqlx::query_as(
             "SELECT status, COALESCE(converted_cost, cost)::float8 FROM aperture.price_suggestions WHERE charge_id = $1 FOR UPDATE",
         )
             .bind(charge_id)
-            .fetch_optional(&mut **tx)
+            .fetch_optional(tx.app())
             .await?;
     let Some((status, cost)) = row else { return Ok(Err(ActionError::NotFound)) };
     let status = Status::parse(&status);
@@ -469,7 +511,7 @@ pub async fn accept_in(tx: &mut Transaction<'_, Postgres>, charge_id: i64) -> Re
     let r = sqlx::query("UPDATE charging_processes SET cost = $1::numeric WHERE id = $2 AND cost IS NULL")
         .bind(cost)
         .bind(charge_id)
-        .execute(&mut **tx)
+        .execute(tx.tm())
         .await?;
     if r.rows_affected() != 1 {
         return Ok(Err(ActionError::CostAlreadySet));
@@ -479,17 +521,17 @@ pub async fn accept_in(tx: &mut Transaction<'_, Postgres>, charge_id: i64) -> Re
          updated_at = now() WHERE charge_id = $1",
     )
     .bind(charge_id)
-    .execute(&mut **tx)
+    .execute(tx.app())
     .await?;
     Ok(Ok(cost))
 }
 
-pub async fn reject(pool: &PgPool, charge_id: i64) -> Result<Result<PriceSuggestion, ActionError>, sqlx::Error> {
+pub async fn reject(pool: &AppDb, charge_id: i64) -> Result<Result<PriceSuggestion, ActionError>, sqlx::Error> {
     let r = sqlx::query(
         "UPDATE aperture.price_suggestions SET status = 'rejected', updated_at = now() WHERE charge_id = $1 AND status IN ('pending', 'undone')",
     )
     .bind(charge_id)
-    .execute(pool)
+    .execute(pool.pg())
     .await?;
     let cur = get(pool, charge_id).await?;
     Ok(match (r.rows_affected(), cur) {
@@ -500,21 +542,21 @@ pub async fn reject(pool: &PgPool, charge_id: i64) -> Result<Result<PriceSuggest
 }
 
 /// Undo an accepted/auto price: cost back to NULL, only if it still equals the applied value.
-pub async fn undo(pool: &PgPool, charge_id: i64) -> Result<Result<PriceSuggestion, ActionError>, sqlx::Error> {
-    let mut tx = pool.begin().await?;
+pub async fn undo(pool: &PgPool, app: &AppDb, charge_id: i64) -> Result<Result<PriceSuggestion, ActionError>, sqlx::Error> {
+    let mut tx = Tx2::begin(pool, app).await?;
     if let Err(e) = undo_in(&mut tx, charge_id).await? {
         return Ok(Err(e));
     }
-    tx.commit().await?;
-    Ok(get(pool, charge_id).await?.ok_or(ActionError::NotFound))
+    tx.commit(UNDO_COMMIT_ORDER).await?;
+    Ok(get(app, charge_id).await?.ok_or(ActionError::NotFound))
 }
 
 /// [`undo`] inside a caller's transaction.
-pub async fn undo_in(tx: &mut Transaction<'_, Postgres>, charge_id: i64) -> Result<Result<(), ActionError>, sqlx::Error> {
+pub async fn undo_in(tx: &mut Tx2, charge_id: i64) -> Result<Result<(), ActionError>, sqlx::Error> {
     let row: Option<(String, Option<f64>)> =
         sqlx::query_as("SELECT status, applied_cost::float8 FROM aperture.price_suggestions WHERE charge_id = $1 FOR UPDATE")
             .bind(charge_id)
-            .fetch_optional(&mut **tx)
+            .fetch_optional(tx.app())
             .await?;
     let Some((status, applied)) = row else { return Ok(Err(ActionError::NotFound)) };
     let status = Status::parse(&status);
@@ -522,7 +564,7 @@ pub async fn undo_in(tx: &mut Transaction<'_, Postgres>, charge_id: i64) -> Resu
     let r = sqlx::query("UPDATE charging_processes SET cost = NULL WHERE id = $1 AND cost = $2::numeric")
         .bind(charge_id)
         .bind(applied)
-        .execute(&mut **tx)
+        .execute(tx.tm())
         .await?;
     if r.rows_affected() != 1 {
         return Ok(Err(ActionError::CostChanged));
@@ -531,26 +573,26 @@ pub async fn undo_in(tx: &mut Transaction<'_, Postgres>, charge_id: i64) -> Resu
         "UPDATE aperture.price_suggestions SET status = 'undone', applied_cost = NULL, updated_at = now() WHERE charge_id = $1",
     )
     .bind(charge_id)
-    .execute(&mut **tx)
+    .execute(tx.app())
     .await?;
     Ok(Ok(()))
 }
 
 /// Suggestions, newest first (`pending_only` limits to pending ones).
-pub async fn list(pool: &PgPool, pending_only: bool, limit: i64) -> Result<Vec<PriceSuggestion>, sqlx::Error> {
+pub async fn list(pool: &AppDb, pending_only: bool, limit: i64) -> Result<Vec<PriceSuggestion>, sqlx::Error> {
     let sql = crate::sqlf!("{SELECT} WHERE ($1 = false OR status = 'pending') ORDER BY updated_at DESC LIMIT $2");
-    sqlx::query(sql).bind(pending_only).bind(limit).fetch_all(pool).await?.iter().map(read).collect()
+    sqlx::query(sql).bind(pending_only).bind(limit).fetch_all(pool.pg()).await?.iter().map(read).collect()
 }
 
-pub async fn pending_count(pool: &PgPool) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM aperture.price_suggestions WHERE status = 'pending'").fetch_one(pool).await
+pub async fn pending_count(pool: &AppDb) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM aperture.price_suggestions WHERE status = 'pending'").fetch_one(pool.pg()).await
 }
 
 // --------------------------------------------------------------- annotation
 
 /// Records (or clears) a manual cost edit, for `cost_source = "manual"`.
-pub async fn set_manual(pool: &PgPool, charge_id: i64, cost: Option<f64>) -> Result<(), sqlx::Error> {
-    let mut conn = pool.acquire().await?;
+pub async fn set_manual(pool: &AppDb, charge_id: i64, cost: Option<f64>) -> Result<(), sqlx::Error> {
+    let mut conn = pool.pg().acquire().await?;
     set_manual_on(&mut conn, charge_id, cost).await
 }
 
@@ -579,13 +621,18 @@ fn same_money(a: f64, b: f64) -> bool {
 }
 
 /// Fills `cost_source` overrides (`manual`, `schedule`, `dcfc`, `tesla`), `price_suggestion` and
-/// `tesla_bill` for the given summaries. Missing tables (e.g. `APERTURE_NO_MIGRATE`) are not an error.
-pub async fn annotate(pool: &PgPool, items: &mut [ChargeSummary]) {
+/// `tesla_bill` for the given summaries, then classifies each `network`. Missing tables (e.g.
+/// `APERTURE_NO_MIGRATE`) are not an error.
+pub async fn annotate(pool: &AppDb, items: &mut [ChargeSummary]) {
     annotate_dcfc(pool, items).await;
     crate::fleet::store::annotate(pool, items).await;
+    // The network depends on the Tesla bill and the DCFC suggestion filled above.
+    for c in items.iter_mut() {
+        c.network = crate::networks::classify(c);
+    }
 }
 
-async fn annotate_dcfc(pool: &PgPool, items: &mut [ChargeSummary]) {
+async fn annotate_dcfc(pool: &AppDb, items: &mut [ChargeSummary]) {
     if items.is_empty() {
         return;
     }
@@ -596,13 +643,13 @@ async fn annotate_dcfc(pool: &PgPool, items: &mut [ChargeSummary]) {
          FROM aperture.price_suggestions WHERE charge_id = ANY($1)",
     )
     .bind(&ids)
-    .fetch_all(pool)
+    .fetch_all(pool.pg())
     .await;
     let recorded: Result<Vec<(i64, String, Option<f64>)>, _> = sqlx::query_as(
         "SELECT charge_id, source, cost::float8 FROM aperture.cost_sources WHERE charge_id = ANY($1) AND source IN ('manual', 'schedule')",
     )
     .bind(&ids)
-    .fetch_all(pool)
+    .fetch_all(pool.pg())
     .await;
     if let Ok(recorded) = recorded {
         for (id, source, mc) in recorded {

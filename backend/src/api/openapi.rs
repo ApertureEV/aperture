@@ -72,6 +72,7 @@ APERTURE_VIEW_ONLY locks it).",
         (name = "parking", description = "Parking history"),
         (name = "notifications", description = "Notifications (optional integration)"),
         (name = "tesla", description = "Tesla connection: billed sessions and FSD miles (optional)"),
+        (name = "mirror", description = "TeslaMateApi mirror data source (APERTURE_SOURCE=teslamateapi)"),
         (name = "commands", description = "Car commands (car-control builds with APERTURE_CAR_CONTROL=on only)"),
         (name = "stream", description = "Live state over server-sent events"),
     )

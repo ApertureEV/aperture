@@ -64,7 +64,7 @@ async fn charge_cost(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolErro
     }
     let pool = ctx.pool()?;
     let rk = db::range_kind(pool).await?;
-    let c = charges::get(pool, rk, i.charge_id).await?.ok_or_else(|| ToolError::NotFound(format!("charge {}", i.charge_id)))?;
+    let c = charges::get(pool, Some(ctx.app_pool()?), rk, i.charge_id).await?.ok_or_else(|| ToolError::NotFound(format!("charge {}", i.charge_id)))?;
     let cost = i.cost.map(|v| db::round(v, 2));
     if cost.map(|x| (x * 100.0).round()) == c.cost.map(|x| (x * 100.0).round()) {
         return Err(ToolError::Invalid("the session already has this cost".into()));
@@ -153,7 +153,7 @@ async fn geofence(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> 
     let i: GeoIn = parse(input)?;
     let pool = ctx.pool()?;
     let current = match i.geofence_id {
-        Some(id) => Some(geofences::get(pool, id).await?.ok_or_else(|| ToolError::NotFound(format!("geofence {id}")))?),
+        Some(id) => Some(geofences::get(pool, ctx.app_pool()?, id).await?.ok_or_else(|| ToolError::NotFound(format!("geofence {id}")))?),
         None => None,
     };
     let cur_input = current.as_ref().map(|g| GeofenceInput {
@@ -289,18 +289,18 @@ tool!(
 
 async fn dcfc_accept(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> {
     let i: DcfcIn = parse(input)?;
-    let pool = ctx.pool()?;
-    if !ctx.st.dcfc.ensure_schema(pool, ctx.st.cfg.no_migrate).await {
+    let (pool, app) = (ctx.pool()?, ctx.app_pool()?);
+    if !ctx.st.dcfc.ensure_schema(app, ctx.st.cfg.no_migrate).await {
         return Err(ToolError::Failed("the DCFC Tracker integration is not set up".into()));
     }
-    let s = crate::dcfc::store::get(pool, i.charge_id)
+    let s = crate::dcfc::store::get(app, i.charge_id)
         .await?
         .ok_or_else(|| ToolError::NotFound(format!("no price suggestion for charge {}", i.charge_id)))?;
     if !matches!(s.status.as_str(), "pending" | "rejected" | "undone") {
         return Err(ToolError::Invalid(format!("the suggestion is {}", s.status.as_str())));
     }
     let rk = db::range_kind(pool).await?;
-    let c = charges::get(pool, rk, i.charge_id).await?.ok_or_else(|| ToolError::NotFound(format!("charge {}", i.charge_id)))?;
+    let c = charges::get(pool, Some(ctx.app_pool()?), rk, i.charge_id).await?.ok_or_else(|| ToolError::NotFound(format!("charge {}", i.charge_id)))?;
     if c.cost.is_some() {
         return Err(ToolError::Invalid("the session already has a cost".into()));
     }
@@ -369,7 +369,7 @@ pub fn plan_fields(p: &DeparturePlan) -> Value {
 async fn departure(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> {
     let i: DepIn = parse(input)?;
     let car = ctx.car(i.car_id).await?;
-    if let Some(pool) = &ctx.st.db
+    if let Some(pool) = ctx.st.db()
         && !db::cars::exists(pool, car).await?
     {
         return Err(ToolError::NotFound(format!("car {car}")));

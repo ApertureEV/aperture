@@ -23,7 +23,79 @@ export type RangeRequestQuery = NonNullable<operations['range_predict']['paramet
 // Mirrors docs/API.md exactly. Do not diverge — change the contract first.
 export type ISO = string
 
-export type Health = Schemas['Health']
+/** docs/API.md `DataSource`: TeslaMate's Postgres + MQTT (default) or a mirror of a TeslaMateApi (e.g. MyTeslaMate). */
+export type DataSource = 'teslamate' | 'teslamateapi'
+
+/**
+ * `source` is optional here until `pnpm gen:api` picks it up from the backend; read it as
+ * `health.source ?? 'teslamate'` (an older backend has no mirror mode).
+ */
+export type Health = Schemas['Health'] & { source?: DataSource }
+
+/** GET /api/v1/mirror (docs/API.md "Data source: TeslaMateApi mirror"). In "teslamate" mode only `source` is meaningful. */
+export interface MirrorStatus {
+  source: DataSource
+  /** TeslaMateApi host, e.g. "demo.api.myteslamate.com"; never the token */
+  host: string | null
+  auth: 'basic' | 'bearer' | null
+  token_last4: string | null
+  /** result of the last request; null before the first */
+  reachable: boolean | null
+  /** e.g. Ultra Secure Mode blocks an external host */
+  blocked_reason: string | null
+  syncing: boolean
+  last_sync_at: ISO | null
+  last_success_at: ISO | null
+  last_error: string | null
+  /** last successful /status poll */
+  live_polled_at: ISO | null
+  counts: { cars: number; drives: number; drives_with_path: number; charges: number; charges_with_curve: number; updates: number }
+  /** every finished drive/charge has its detail */
+  backfill_complete: boolean
+  /** where the mirror config came from: env / _FILE (read-only in the UI) or saved in Settings; null = none */
+  config_source: MirrorConfigSource | null
+  /** "myteslamate" for a *.api.myteslamate.com host, else "teslamateapi"; null = no mirror */
+  provider: MirrorProvider | null
+  /** Basic-auth user name (not a secret); null for bearer */
+  user: string | null
+}
+
+/** docs/API.md `MirrorProvider`: MyTeslaMate's hosted "TeslaMate API" add-on, or a self-hosted TeslaMateApi. */
+export type MirrorProvider = 'myteslamate' | 'teslamateapi'
+export type MirrorConfigSource = 'env' | 'file' | 'settings'
+export type MirrorAuth = 'basic' | 'bearer'
+
+/** docs/API.md `SetupState` (GET /setup). */
+export type SetupState = 'unconfigured' | 'teslamate' | 'myteslamate' | 'teslamateapi'
+export interface SetupStatus {
+  state: SetupState
+  /** PUT /mirror/config can work (no DATABASE_*, Aperture's own database, not set via env) */
+  can_configure_mirror: boolean
+  /** master key loaded: the password/token can be saved */
+  encryption: boolean
+  view_only: boolean
+}
+
+/** Body of POST /mirror/test and PUT /mirror/config (`reset` is PUT only). */
+export type MirrorConfigInput = Schemas['MirrorConfigInput']
+export interface MirrorTestCar {
+  id: number
+  name: string | null
+}
+export interface MirrorUnits {
+  length: 'km' | 'mi'
+  temperature: 'C' | 'F'
+}
+export type MirrorTestErrorCode = 'blocked' | 'unauthorized' | 'addon_off' | 'unreachable' | 'upstream'
+export interface MirrorTestResult {
+  ok: boolean
+  provider: MirrorProvider
+  cars: MirrorTestCar[]
+  units: MirrorUnits | null
+  /** safe, user-facing; never the token */
+  error: string | null
+  error_code: MirrorTestErrorCode | null
+}
 
 /** docs/NETWORK.md: what Aperture may contact right now. */
 export interface EgressStatus {
@@ -102,6 +174,8 @@ export interface Settings {
   /** View-only mode (Settings or APERTURE_VIEW_ONLY): every mutating endpoint answers 403 view_only */
   view_only: boolean
   app: AppSettings
+  /** TeslaMate schema check (docs/API.md "TeslaMate schema check") */
+  teslamate_schema: Schemas['SchemaReport']
 }
 export interface AppSettings {
   currency: string
@@ -384,6 +458,8 @@ export interface ChargeSummary {
   price_suggestion: PriceSuggestionBrief | null
   /** the Tesla-billed session matched to this charge (Tesla Fleet connection), any status */
   tesla_bill: TeslaBillBrief | null
+  /** charging network (see "Charging networks"); null only when kind is null and nothing identifies it */
+  network: NetworkRef | null
 }
 /** "tesla": the amount Tesla billed for this Supercharger session (Tesla Fleet connection). */
 export type CostSource = 'teslamate' | 'geofence' | 'manual' | 'dcfc' | 'schedule' | 'tesla'
@@ -423,6 +499,99 @@ export interface ChargeStats {
   }[]
   soc_start_histogram: { soc: number; count: number }[]
   soc_end_histogram: { soc: number; count: number }[]
+}
+
+// ---------------------------------------------------------------- charging networks
+/** A known key ("tesla", "evgo", "electrify_america", …, "other_dc", "home", "other_ac") or a slug: ^[a-z0-9_]{1,40}$ */
+export type NetworkKey = string
+export type NetworkSource = 'tesla_bill' | 'teslamate' | 'dcfc' | 'name' | 'kind'
+export interface NetworkRef {
+  key: NetworkKey
+  name: string
+  source: NetworkSource
+}
+export interface StationStats {
+  /** DCFC station name, else the Tesla bill's site name, else geofence name, else address, else "Unknown" */
+  name: string
+  geofence_id: number | null
+  /** of the most recent session */
+  latitude: number | null
+  longitude: number | null
+  sessions: number
+  energy_added_kwh: number
+  cost: number | null
+  /** priced sessions only */
+  cost_per_kwh: number | null
+  duration_min: number
+  /** Σ added / Σ hours */
+  avg_power_kw: number | null
+  power_max_kw: number | null
+  last_date: ISO
+}
+export interface NetworkStats {
+  key: NetworkKey
+  name: string
+  /** the kind of most of its sessions; ties → dc */
+  kind: 'ac' | 'dc'
+  sessions: number
+  /** cost known */
+  priced_sessions: number
+  /** cost = 0 */
+  free_sessions: number
+  energy_added_kwh: number
+  energy_used_kwh: number
+  /** Σ known costs */
+  cost: number | null
+  /** Σ cost / Σ added over priced sessions */
+  cost_per_kwh: number | null
+  /** Σ cost / priced_sessions */
+  cost_per_session: number | null
+  duration_min: number
+  avg_duration_min: number | null
+  avg_energy_kwh: number | null
+  /** Σ added / Σ hours (sessions with duration > 0) */
+  avg_power_kw: number | null
+  /** max of sessions */
+  power_max_kw: number | null
+  avg_soc_start: number | null
+  avg_soc_end: number | null
+  /** 0..1 of the window's Σ cost */
+  share_cost: number | null
+  /** 0..1 of the window's Σ added */
+  share_energy: number
+  first_date: ISO
+  last_date: ISO
+  /** ≤ 20, most sessions first, then energy */
+  stations: StationStats[]
+}
+export interface ChargingNetworks {
+  totals: { sessions: number; energy_added_kwh: number; cost: number | null; duration_min: number; networks: number }
+  /** most cost first (null = 0), then energy, then name */
+  networks: NetworkStats[]
+  /** chronological; only buckets with sessions; per bucket only networks with sessions */
+  buckets: { start: ISO; networks: { key: NetworkKey; sessions: number; energy_added_kwh: number; cost: number | null }[] }[]
+}
+export interface NetworkCurveSession {
+  charge_id: number
+  start_date: ISO
+  /** as StationStats.name */
+  station: string
+  soc_start: number | null
+  soc_end: number | null
+  power_max_kw: number | null
+  energy_added_kwh: number | null
+  outside_temp_avg: number | null
+  /** [soc bin, kW], ascending soc */
+  points: [number, number][]
+}
+export interface NetworkCurve {
+  key: NetworkKey
+  name: string
+  /** bins with ≥ 1 session; power_kw = median of the sessions' bin values */
+  typical: { soc: number; power_kw: number; sessions: number }[]
+  /** newest first, ≤ 40 */
+  sessions: NetworkCurveSession[]
+  trend: { start: ISO; sessions: number; avg_power_kw: number | null; power_max_kw: number | null; cost_per_kwh: number | null }[]
 }
 
 export type BillingType = 'per_kwh' | 'per_minute'

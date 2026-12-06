@@ -64,7 +64,7 @@ pub fn geofences(s: &Sim, src: &Sources) -> Vec<Geo> {
                 name: p.name.clone(),
                 lat: (lat * 1e6).round() / 1e6,
                 lon: (lon * 1e6).round() / 1e6,
-                radius: if p.kind == "destination" || p.kind == "recreation" { 250 } else if p.kind.contains("campus") { 200 } else { 80 },
+                radius: if p.kind == "destination" || p.kind == "recreation" { 250 } else if p.kind.contains("campus") { 200 } else if p.kind == "dcfc" { p.radius_m.unwrap_or(50.0).round() as i32 } else { 80 },
                 cost_per_unit: cost,
             }
         })
@@ -85,6 +85,72 @@ fn place_obj(src: &Sources, geos: &[Geo], place: &str, lat: f64, lon: f64) -> Va
         "latitude": r6(lat),
         "longitude": r6(lon),
     })
+}
+
+/// Known charging networks (docs/API.md "Charging networks"): key, name, case-insensitive patterns.
+const NETWORKS: &[(&str, &str, &[&str])] = &[
+    ("tesla", "Tesla Supercharger", &["tesla", "supercharger"]),
+    ("evgo", "EVgo", &["evgo"]),
+    ("electrify_america", "Electrify America", &["electrify america"]),
+    ("rivian", "Rivian Adventure Network", &["rivian"]),
+    ("chargepoint", "ChargePoint", &["chargepoint"]),
+    ("blink", "Blink", &["blink"]),
+    ("ionna", "IONNA", &["ionna"]),
+    ("mercedes", "Mercedes-Benz HPC", &["mercedes"]),
+    ("bp_pulse", "bp pulse", &["bp pulse", "bppulse"]),
+    ("shell_recharge", "Shell Recharge", &["shell recharge"]),
+    ("evcs", "EVCS", &["evcs"]),
+    ("francis", "Francis Energy", &["francis energy"]),
+    ("walmart", "Walmart", &["walmart"]),
+    ("pilot_flying_j", "Pilot Flying J", &["flying j", "pilot"]),
+    ("circle_k", "Circle K", &["circle k"]),
+];
+
+fn known_network(text: &str, dc: bool) -> Option<(&'static str, &'static str)> {
+    let t = text.to_lowercase();
+    NETWORKS
+        .iter()
+        .filter(|(k, _, _)| dc || *k != "tesla")
+        .find(|(_, _, pats)| pats.iter().any(|p| t.contains(p)))
+        .map(|(k, n, _)| (*k, *n))
+}
+
+fn slug(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.to_lowercase().chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            out.push(c);
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    let t: String = out.trim_matches('_').chars().take(40).collect();
+    t.trim_end_matches('_').to_string()
+}
+
+/// A session's `NetworkRef`, by the ordered rules in docs/API.md (no Tesla bills in the demo).
+pub fn network_ref(kind: &str, brand: Option<&str>, fast_type: Option<&str>, suggestion_network: Option<&str>, geofence: Option<&str>, station: Option<&str>) -> Value {
+    let dc = kind == "dc";
+    let r = |k: &str, n: &str, src: &str| json!({ "key": k, "name": n, "source": src });
+    if dc && (brand.is_some_and(|b| b.eq_ignore_ascii_case("tesla")) || fast_type.is_some_and(|t| t.starts_with("Tesla"))) {
+        return r("tesla", "Tesla Supercharger", "teslamate");
+    }
+    if let Some(n) = suggestion_network {
+        return match known_network(n, true) {
+            Some((k, name)) => r(k, name, "dcfc"),
+            None => r(&slug(n), n, "dcfc"),
+        };
+    }
+    if let Some((k, name)) = geofence.and_then(|g| known_network(g, dc)).or_else(|| station.and_then(|s| known_network(s, dc))) {
+        return r(k, name, "name");
+    }
+    if dc {
+        r("other_dc", "Other DC fast charging", "kind")
+    } else if geofence.is_some_and(|g| g.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == "home")) {
+        r("home", "Home", "kind")
+    } else {
+        r("other_ac", "Other AC (Level 2)", "kind")
+    }
 }
 
 fn r6(v: f64) -> f64 {
@@ -207,25 +273,49 @@ pub fn write(s: &Sim, src: &Sources, sum: &Summary, out: &Path) -> Result<Vec<(S
         .charges
         .iter()
         .map(|c| {
-            let dc = c.site == ChargeSite::Supercharger;
+            let dc = c.site.is_dc();
+            let tesla = c.site == ChargeSite::Supercharger;
             let gid = geos.iter().find(|g| g.place == c.place).map(|g| g.id);
+            let place = place_obj(src, &geos, &c.place, c.lat, c.lon);
+            let brand = if tesla { Some("Tesla") } else { None };
+            let fast_type = if tesla { Some("Tesla") } else if dc { Some("CCS") } else { None };
+            // non-Tesla DC: the DCFC Tracker suggestion that priced the session (auto-applied)
+            let dcfc = if c.site == ChargeSite::Dcfc { src.rates.dcfc.get(&c.place) } else { None };
+            let suggestion = dcfc.map(|d| {
+                json!({ "cost": c.cost, "rate": c.dcfc_rate, "unit": "kWh", "station_name": d.station_name, "network": d.network, "status": "auto", "converted": null })
+            });
+            let network = network_ref(
+                if dc { "dc" } else { "ac" },
+                brand,
+                fast_type,
+                dcfc.map(|d| d.network.as_str()),
+                place["geofence_name"].as_str(),
+                dcfc.map(|d| d.station_name.as_str()),
+            );
+            let cost_source = if dcfc.is_some() {
+                "dcfc"
+            } else if geos.iter().any(|g| Some(g.id) == gid && g.cost_per_unit.is_some()) {
+                "geofence"
+            } else {
+                "teslamate"
+            };
             json!({
                 "id": c.id, "car_id": 1, "start_date": iso(c.start), "end_date": iso(c.end),
                 "duration_min": ((c.end - c.start) as f64 / 60.0).round() as i64,
-                "place": place_obj(src, &geos, &c.place, c.lat, c.lon),
+                "place": place,
                 "kind": if dc { "dc" } else { "ac" },
-                "fast_charger_brand": if dc { Some("Tesla") } else { None },
+                "fast_charger_brand": brand,
                 "energy_added_kwh": c.added, "energy_used_kwh": c.used,
                 "charger_efficiency": (c.added / c.used * 1000.0).round() / 1000.0,
                 "start_battery_level": c.start_level, "end_battery_level": c.end_level,
                 "start_range_km": c.start_rated, "end_range_km": c.end_rated,
                 "power_max_kw": c.power_max, "outside_temp_avg": c.outside_avg,
                 "cost": c.cost, "cost_per_kwh": (c.cost / c.added * 1000.0).round() / 1000.0,
-                "cost_source": if geos.iter().any(|g| Some(g.id) == gid && g.cost_per_unit.is_some()) { "geofence" } else { "teslamate" }, "price_suggestion": null, "tesla_bill": null,
+                "cost_source": cost_source, "price_suggestion": suggestion, "tesla_bill": null, "network": network,
                 // extras
-                "place_id": c.place, "geofence_id": gid, "site": match c.site { ChargeSite::Home => "home", ChargeSite::Campus => "campus", ChargeSite::Supercharger => "supercharger" },
+                "place_id": c.place, "geofence_id": gid, "site": match c.site { ChargeSite::Home => "home", ChargeSite::Campus => "campus", ChargeSite::Supercharger => "supercharger", ChargeSite::Dcfc => "dcfc" },
                 "rate_per_kwh": c.rate, "charge_limit_soc": c.limit_soc, "complete": c.complete,
-                "fast_charger_type": if dc { Some("Tesla") } else { None },
+                "fast_charger_type": fast_type,
                 "start_ideal_range_km": c.start_ideal, "end_ideal_range_km": c.end_ideal,
                 "samples": c.samples.1 - c.samples.0, "month": month_of(c.start),
             })
@@ -411,4 +501,31 @@ pub fn heatmaps(s: &Sim, drive_idx: &[usize]) -> Value {
         "columns": ["h3", "consumed_wh", "regen_wh", "meters", "samples"],
         "resolutions": res_map,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::network_ref;
+
+    fn k(kind: &str, brand: Option<&str>, ty: Option<&str>, sugg: Option<&str>, geo: Option<&str>) -> (String, String) {
+        let v = network_ref(kind, brand, ty, sugg, geo, None);
+        (v["key"].as_str().unwrap().to_string(), v["source"].as_str().unwrap().to_string())
+    }
+    fn s(a: &str, b: &str) -> (String, String) {
+        (a.to_string(), b.to_string())
+    }
+
+    #[test]
+    fn network_rules_in_order() {
+        assert_eq!(k("dc", Some("Tesla"), Some("Tesla"), None, Some("Supercharger Waco")), s("tesla", "teslamate"));
+        assert_eq!(k("dc", None, Some("CCS"), Some("EVgo"), Some("Tesla lot")), s("evgo", "dcfc"));
+        assert_eq!(k("dc", None, Some("CCS"), Some("Mercedes-Benz HPC"), None), s("mercedes", "dcfc"));
+        assert_eq!(k("dc", None, Some("CCS"), Some("Some New Net!"), None), s("some_new_net", "dcfc"));
+        assert_eq!(k("dc", None, Some("CCS"), None, Some("Electrify America — Hancock")), s("electrify_america", "name"));
+        assert_eq!(k("ac", None, None, None, Some("Tesla destination")), s("other_ac", "kind"));
+        assert_eq!(k("dc", None, Some("CCS"), None, Some("Somewhere")), s("other_dc", "kind"));
+        assert_eq!(k("ac", None, None, None, Some("Home")), s("home", "kind"));
+        assert_eq!(k("ac", None, None, None, Some("Homestead Mall")), s("other_ac", "kind"));
+        assert_eq!(k("ac", None, None, None, Some("UT Austin Manor Garage (MAG) EV charging")), s("other_ac", "kind"));
+    }
 }
