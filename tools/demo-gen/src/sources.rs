@@ -22,8 +22,14 @@ pub struct Place {
     pub address: String,
     pub city: String,
     pub radius_m: Option<f64>,
-    /// Site power cap (Superchargers).
+    /// Site power cap (Superchargers) or the car's peak there (`car_max_kw`, non-Tesla DC).
     pub max_kw: Option<f64>,
+    /// Charging network (non-Tesla DC fast chargers, the campus charger).
+    pub network: Option<String>,
+    /// Non-Tesla DC site: the existing place it sits next to (the car drives there and plugs in here).
+    pub at: Option<String>,
+    /// First day the site was open.
+    pub opened: Option<NaiveDate>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -85,6 +91,29 @@ impl ScPrice {
     }
 }
 
+/// A non-Tesla DC fast-charging site's price (DCFC Tracker / network page), per kWh.
+#[derive(Clone, Debug)]
+pub struct DcfcPrice {
+    pub network: String,
+    /// The station's name as DCFC Tracker lists it.
+    pub station_name: String,
+    /// (valid from, local date; price), sorted.
+    pub prices: Vec<(NaiveDate, ScPrice)>,
+}
+
+impl DcfcPrice {
+    /// The price in force on a local date (the first entry before the first `from`).
+    pub fn on(&self, d: NaiveDate) -> &ScPrice {
+        let mut cur = &self.prices[0].1;
+        for (from, p) in &self.prices {
+            if *from <= d {
+                cur = p;
+            }
+        }
+        cur
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Rates {
     pub home_name: String,
@@ -98,6 +127,8 @@ pub struct Rates {
     /// Supercharger place id → price.
     pub superchargers: HashMap<String, ScPrice>,
     pub sc_default_per_kwh: f64,
+    /// Non-Tesla DC place id → price.
+    pub dcfc: HashMap<String, DcfcPrice>,
     pub source_notes: Vec<String>,
 }
 
@@ -308,6 +339,9 @@ fn load_places(v: &Value) -> Result<Vec<Place>> {
             city: s(p, &["city"]).unwrap_or_else(|| guess_city(lat, lon).into()),
             radius_m: num(p, &["radius_m", "radius"]),
             max_kw: num(p, &["car_max_kw"]).or_else(|| num(p, &["max_kw"])),
+            network: s(p, &["network"]),
+            at: s(p, &["at", "next_to"]),
+            opened: date(p, &["opened"]),
             id,
             lat,
             lon,
@@ -641,6 +675,26 @@ fn load_rates(v: &Value, places: &[Place]) -> Result<Rates> {
             }
         }
     }
+    let mut dcfc = HashMap::new();
+    if let Some(sites) = v.get("dcfc").and_then(|d| d.get("sites")).and_then(Value::as_object) {
+        for (k, site) in sites {
+            let Some(place) = places.iter().find(|p| &p.id == k) else { continue };
+            let mut prices: Vec<(NaiveDate, ScPrice)> =
+                v_list(site, "prices").iter().filter_map(|x| Some((date(x, &["from"])?, sc_price(x)?))).collect();
+            prices.sort_by_key(|x| x.0);
+            if prices.is_empty() {
+                continue;
+            }
+            dcfc.insert(
+                k.clone(),
+                DcfcPrice {
+                    network: s(site, &["network"]).or_else(|| place.network.clone()).unwrap_or_default(),
+                    station_name: s(site, &["station_name"]).unwrap_or_else(|| place.name.clone()),
+                    prices,
+                },
+            );
+        }
+    }
     let notes = list(v, "notes").iter().filter_map(|n| n.as_str().map(str::to_string)).collect();
     Ok(Rates {
         home_name: s(home, &["utility", "name", "label"]).unwrap_or_else(|| "Austin Energy".into()),
@@ -653,6 +707,7 @@ fn load_rates(v: &Value, places: &[Place]) -> Result<Rates> {
         ut_time_limit_h: ut.and_then(|u| num(u, &["time_limit_h"])),
         superchargers,
         sc_default_per_kwh: sc_default,
+        dcfc,
         source_notes: notes,
     })
 }

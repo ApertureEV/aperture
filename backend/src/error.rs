@@ -85,6 +85,17 @@ impl From<sqlx::Error> for AppError {
     fn from(e: sqlx::Error) -> Self {
         match e {
             sqlx::Error::RowNotFound => AppError::not_found("not found"),
+            // Undefined table / column / function / type: TeslaMate's schema no longer has
+            // something Aperture uses (`db::schema_check`).
+            sqlx::Error::Database(ref d) if matches!(d.code().as_deref(), Some("42P01" | "42703" | "42883" | "42704")) => {
+                tracing::error!(error = %e, "TeslaMate schema mismatch");
+                crate::db::schema_check::request_recheck();
+                AppError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "schema_mismatch",
+                    "TeslaMate's database is missing something Aperture needs. See Settings → About.",
+                )
+            }
             sqlx::Error::PoolTimedOut | sqlx::Error::Io(_) | sqlx::Error::PoolClosed => {
                 tracing::warn!(error = %e, "database unavailable");
                 AppError::db_unavailable()

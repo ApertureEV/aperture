@@ -1,0 +1,43 @@
+# Data-source overlay: TeslaMateApi mirror configured with env (MyTeslaMate, or a self-hosted TeslaMateApi).
+# Simpler: compose.myteslamate.yml and set it up in the app. Guide: docs/MYTESLAMATE.md
+#
+# For people who don't run TeslaMate themselves. Aperture reads your TeslaMateApi and keeps its OWN
+# copy of the data in `aperture-db` (compose.yml), a Postgres that only Aperture can reach. Use it with
+# compose.yml and your access overlay; you don't need teslamate.override.yml:
+#
+#   docker compose -f compose.yml -f compose.mirror.yml -f compose.tailscale.yml up -d
+#
+#            internet
+#               ▲
+#        aperture-egress  ◀── CONNECT <your-instance>.api.myteslamate.com:443 only (allowlist.toml)
+#               │
+#   aperture_internal (internal: true) ── aperture ── aperture-db (no published port)
+#
+# Placeholders only. Secrets are files in ./secrets (gitignored), never values in .env. Besides
+# secrets/aperture_db_password (see compose.yml):
+#   printf '%s' '<YOUR_TESLAMATEAPI_PASSWORD_OR_TOKEN>' > secrets/tmapi_token
+#   sudo chown 65532:65532 secrets/tmapi_token && chmod 400 secrets/tmapi_token
+# and in allowlist.toml uncomment your exact instance host ("your-instance.api.myteslamate.com").
+# A self-hosted TeslaMateApi on aperture_internal needs no allowlist entry (internal traffic).
+
+services:
+  aperture:
+    environment:
+      APERTURE_SOURCE: teslamateapi
+      # https://<your-instance>.api.myteslamate.com (MyTeslaMate), or e.g. http://teslamateapi:8080
+      # for a self-hosted TeslaMateApi on aperture_internal. Base URL only: no path or credentials.
+      APERTURE_TMAPI_URL: ${APERTURE_TMAPI_URL:?set APERTURE_TMAPI_URL in .env}
+      APERTURE_TMAPI_AUTH: ${APERTURE_TMAPI_AUTH:-basic}
+      # Basic Auth login. Empty = the first part of a *.api.myteslamate.com host (your instance name).
+      APERTURE_TMAPI_USER: ${APERTURE_TMAPI_USER:-}
+      APERTURE_TMAPI_TOKEN_FILE: /run/secrets/aperture_tmapi_token
+      # The mirror lives in Aperture's own database (`aperture-db` from compose.yml, APERTURE_DB_*);
+      # there is no TeslaMate database or MQTT broker in this mode. Empty = unset.
+      DATABASE_HOST: ""
+      DATABASE_PASS: ""
+      MQTT_HOST: ""
+    secrets: [aperture_master_key, aperture_db_password, aperture_tmapi_token]
+
+secrets:
+  aperture_tmapi_token:
+    file: ./secrets/tmapi_token

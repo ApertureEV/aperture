@@ -28,7 +28,7 @@ function WrappedPage() {
   const r = q.data
   return (
     <div className="space-y-6">
-      <div className="flex justify-end" data-noprint>
+      <div className="flex md:justify-end" data-noprint>
         <AnimatedTabs size="sm" ariaLabel="Year" value={String(year)} onChange={(v) => setYear(Number(v))} options={years.map((y) => ({ value: String(y), label: String(y) }))} />
       </div>
       {q.isError ? (
@@ -55,7 +55,7 @@ function Big({ value, format, unit, accent }: { value: number | null | undefined
 
 function Section({ eyebrow, children, caption, tone = 'plain' }: { eyebrow: string; children: ReactNode; caption?: ReactNode; tone?: 'plain' | 'tile' }) {
   return (
-    <section data-scroll-reveal className={tone === 'tile' ? 'rounded-xl bg-elev px-6 py-12 sm:px-12 sm:py-16' : 'px-1 py-10 sm:py-14'}>
+    <section data-scroll-reveal className={tone === 'tile' ? 'rounded-xl bg-elev px-tile py-12 sm:px-12 sm:py-16' : 'px-1 py-10 sm:py-14'}>
       <div className="mb-4 text-[13px] font-semibold uppercase tracking-[0.04em] text-muted">{eyebrow}</div>
       {children}
       {caption ? <p className="mt-5 max-w-2xl text-[19px] leading-snug text-muted sm:text-[21px]">{caption}</p> : null}
@@ -71,7 +71,7 @@ function Wrapped({ r, units, carName }: { r: Recap; units: Units; carName: strin
   const earth = r.distance_km / 40_075
   return (
     <ScrollReveal className="space-y-4" deps={[r.label]}>
-      <section data-scroll-reveal className="rounded-xl bg-elev px-6 py-16 text-center sm:px-12 sm:py-24">
+      <section data-scroll-reveal className="rounded-xl bg-elev px-tile py-16 text-center sm:px-12 sm:py-24">
         <div className="text-[15px] font-semibold text-muted">{carName} · Wrapped</div>
         <div className="mt-2 text-[96px] font-semibold leading-none tracking-[-0.05em] sm:text-[160px]">{r.label}</div>
         <p className="mx-auto mt-6 max-w-xl text-[19px] text-muted sm:text-[21px]">
@@ -155,7 +155,7 @@ function Wrapped({ r, units, carName }: { r: Recap; units: Units; carName: strin
         ) : null}
       </div>
 
-      <section data-scroll-reveal className="rounded-xl bg-elev px-6 py-8 sm:px-10">
+      <section data-scroll-reveal className="rounded-xl bg-elev px-tile py-8 sm:px-10">
         <div className="mb-2 text-[13px] font-semibold uppercase tracking-[0.04em] text-muted">Month by month</div>
         <EChart option={option} height={260} focusOnAxis />
       </section>
@@ -172,7 +172,7 @@ function Highlight({ eyebrow, title, value, sub, to }: { eyebrow: string; title:
       <div className="mt-1 text-[13px] text-subtle">{sub}</div>
     </>
   )
-  const cls = 'block rounded-xl bg-elev px-6 py-8 transition-colors duration-[250ms] hover:bg-elev-hover'
+  const cls = 'block rounded-xl bg-elev px-tile py-8 transition-colors duration-[250ms] hover:bg-elev-hover'
   return 'trip' in to ? (
     <Link data-scroll-reveal to="/insights/trips/$id" params={{ id: String(to.trip) }} className={cls}>
       {body}

@@ -27,7 +27,7 @@ pub struct Car {
 
 pub async fn list(pool: &PgPool) -> Result<Vec<Car>, sqlx::Error> {
     let rows = sqlx::query(
-        "SELECT c.id::int8 AS id, c.name, c.model, c.trim_badging, c.vin, c.efficiency::float8 AS efficiency, \
+        "SELECT c.id::int8 AS id, c.name, c.model, c.trim_badging, c.vin, \
          c.exterior_color, c.wheel_type, COALESCE(s.free_supercharging, false) AS free_supercharging \
          FROM cars c LEFT JOIN car_settings s ON s.id = c.settings_id \
          ORDER BY c.display_priority, c.id",
@@ -44,7 +44,7 @@ pub async fn list(pool: &PgPool) -> Result<Vec<Car>, sqlx::Error> {
             trim_badging: r.try_get("trim_badging")?,
             // Never return the full VIN (docs/API.md).
             vin: r.try_get::<Option<String>, _>("vin")?.map(|v| crate::vehicle::vin::mask(&v)),
-            efficiency: r.try_get("efficiency")?,
+            efficiency: efficiency(pool, id).await?,
             exterior_color: r.try_get("exterior_color")?,
             wheel_type: r.try_get("wheel_type")?,
             free_supercharging: r.try_get("free_supercharging")?,
@@ -52,6 +52,48 @@ pub async fn list(pool: &PgPool) -> Result<Vec<Car>, sqlx::Error> {
         });
     }
     Ok(cars)
+}
+
+/// Smallest rated-range gain (km) a charge needs before its kWh/km ratio counts.
+const MIN_EFFICIENCY_RANGE_KM: f64 = 20.0;
+/// Plausible kWh per rated km for any Tesla; ratios outside are data glitches.
+const EFFICIENCY_BOUNDS: (f64, f64) = (0.08, 0.40);
+
+/// The car's energy per rated km (kWh/km), used to turn range lost into energy.
+///
+/// 1. TeslaMate's `cars.efficiency`. TeslaMate sets it only once two charges that ended at
+///    ≤ 95 % agree, so it stays NULL for new installs and for cars always charged to 100 %
+///    (common on LFP packs).
+/// 2. Until then: the median `charge_energy_added / rated range gained` over this car's
+///    charges (the same ratio TeslaMate uses, without the 95 % cap).
+/// 3. Else the vehicle spec's rated Wh/km (usable kWh / EPA range).
+pub async fn efficiency(pool: &PgPool, car_id: i64) -> Result<Option<f64>, sqlx::Error> {
+    let row: Option<(Option<f64>, Option<f64>)> = sqlx::query_as(
+        "SELECT c.efficiency::float8, \
+           (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY x.r) FROM ( \
+              SELECT cp.charge_energy_added::float8 / (cp.end_rated_range_km - cp.start_rated_range_km)::float8 AS r \
+              FROM charging_processes cp \
+              WHERE cp.car_id = c.id AND cp.charge_energy_added > 0 \
+                AND cp.end_rated_range_km - cp.start_rated_range_km >= $2 \
+            ) x WHERE x.r BETWEEN $3 AND $4) \
+         FROM cars c WHERE c.id = $1",
+    )
+    .bind(car_id)
+    .bind(MIN_EFFICIENCY_RANGE_KM)
+    .bind(EFFICIENCY_BOUNDS.0)
+    .bind(EFFICIENCY_BOUNDS.1)
+    .fetch_optional(pool)
+    .await?;
+    let Some((teslamate, derived)) = row else {
+        return Ok(None);
+    };
+    let valid = |e: &f64| e.is_finite() && *e > 0.0;
+    if let Some(e) = teslamate.filter(valid).or(derived.filter(valid)) {
+        return Ok(Some(e));
+    }
+    // Offline VIN → spec match; the NHTSA cache (Aperture's database) is not needed for it.
+    let spec = crate::vehicle::profile(pool, None, car_id).await?.and_then(|p| p.spec).and_then(|s| s.rated_wh_km);
+    Ok(spec.map(|w| w / 1000.0).filter(valid))
 }
 
 pub async fn exists(pool: &PgPool, id: i64) -> Result<bool, sqlx::Error> {
@@ -105,8 +147,8 @@ async fn aggregate(pool: &PgPool, rk: RangeKind, car_id: i64, since_days: Option
     let drive_row = sqlx::query(sqlf!(
         "WITH d AS ( \
            SELECT d.distance::float8 AS km, \
-                  (d.start_{r}_range_km - d.end_{r}_range_km)::float8 * c.efficiency::float8 AS kwh \
-           FROM drives d JOIN cars c ON c.id = d.car_id \
+                  (d.start_{r}_range_km - d.end_{r}_range_km)::float8 * $3::float8 AS kwh \
+           FROM drives d \
            WHERE d.car_id = $1 AND ($2::timestamp IS NULL OR d.start_date >= $2) \
          ) SELECT COALESCE(sum(km), 0)::float8 AS distance, count(*)::int8 AS drives, \
            COALESCE(sum(kwh), 0)::float8 AS energy, \
@@ -115,6 +157,7 @@ async fn aggregate(pool: &PgPool, rk: RangeKind, car_id: i64, since_days: Option
     ))
     .bind(car_id)
     .bind(since)
+    .bind(efficiency(pool, car_id).await?)
     .fetch_one(pool)
     .await?;
     let charge_row = sqlx::query(
@@ -142,7 +185,7 @@ fn eff(a: &Agg) -> Option<f64> {
     (a.eff_km > 0.5).then(|| round(a.eff_kwh * 1000.0 / a.eff_km, 1))
 }
 
-pub async fn summary(pool: &PgPool, rk: RangeKind, car_id: i64) -> Result<CarSummary, sqlx::Error> {
+pub async fn summary(pool: &PgPool, app: Option<&crate::appdb::AppDb>, rk: RangeKind, car_id: i64) -> Result<CarSummary, sqlx::Error> {
     let odometer: Option<f64> = sqlx::query_scalar(
         "SELECT odometer::float8 FROM positions WHERE car_id = $1 ORDER BY date DESC LIMIT 1",
     )
@@ -172,6 +215,6 @@ pub async fn summary(pool: &PgPool, rk: RangeKind, car_id: i64) -> Result<CarSum
             efficiency_wh_km: eff(&month),
         },
         last_drive: drives::last(pool, rk, car_id).await?,
-        last_charge: charges::last(pool, rk, car_id).await?,
+        last_charge: charges::last(pool, app, rk, car_id).await?,
     })
 }

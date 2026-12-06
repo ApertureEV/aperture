@@ -9,7 +9,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -17,7 +17,7 @@ use std::{
 use chrono::Utc;
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 use serde::Serialize;
-use tokio::sync::{Mutex, RwLock, broadcast};
+use tokio::sync::{Mutex, Notify, RwLock, broadcast};
 
 use crate::{config::MqttConfig, time::Ts};
 
@@ -151,6 +151,21 @@ impl LiveState {
         Self { car_id, ..Default::default() }
     }
 
+    /// Copies last-known values for fields TeslaMate only publishes while the car is awake
+    /// (see [`LiveHub::backfill`]) when MQTT has not provided them.
+    pub fn fill_unretained_from(&mut self, db: &LiveState) {
+        for (live, last) in [
+            (&mut self.tpms_pressure_fl, db.tpms_pressure_fl),
+            (&mut self.tpms_pressure_fr, db.tpms_pressure_fr),
+            (&mut self.tpms_pressure_rl, db.tpms_pressure_rl),
+            (&mut self.tpms_pressure_rr, db.tpms_pressure_rr),
+        ] {
+            if live.is_none() {
+                *live = last;
+            }
+        }
+    }
+
     fn clear_route(&mut self) {
         self.active_route_destination = None;
         self.active_route_minutes_to_arrival = None;
@@ -226,6 +241,18 @@ pub struct LiveHub {
     pub tx: broadcast::Sender<LiveEvent>,
     connected: AtomicBool,
     enabled: AtomicBool,
+    /// Open `/api/v1/stream` connections (the mirror polls faster while there are any).
+    stream_clients: AtomicUsize,
+    client_joined: Notify,
+}
+
+/// Counts one `/api/v1/stream` connection while alive.
+pub struct StreamClient(Arc<LiveHub>);
+
+impl Drop for StreamClient {
+    fn drop(&mut self) {
+        self.0.stream_clients.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl Default for LiveHub {
@@ -243,6 +270,65 @@ impl LiveHub {
             tx,
             connected: AtomicBool::new(false),
             enabled: AtomicBool::new(false),
+            stream_clients: AtomicUsize::new(0),
+            client_joined: Notify::new(),
+        }
+    }
+
+    /// For live sources other than MQTT (the TeslaMateApi mirror's `/status` poller).
+    pub fn set_link(&self, enabled: bool, connected: bool) {
+        self.enabled.store(enabled, Ordering::Relaxed);
+        self.connected.store(connected, Ordering::Relaxed);
+    }
+
+    /// Registers a stream client until the returned guard is dropped.
+    pub fn stream_client(self: &Arc<Self>) -> StreamClient {
+        if self.stream_clients.fetch_add(1, Ordering::Relaxed) == 0 {
+            self.client_joined.notify_waiters();
+        }
+        StreamClient(self.clone())
+    }
+
+    pub fn stream_clients(&self) -> usize {
+        self.stream_clients.load(Ordering::Relaxed)
+    }
+
+    /// Resolves when the first stream client connects.
+    pub async fn client_joined(&self) {
+        self.client_joined.notified().await;
+    }
+
+    /// Applies `(topic key, payload)` pairs for one car (same keys as MQTT) and schedules
+    /// a debounced broadcast.
+    pub async fn ingest_pairs(self: &Arc<Self>, car_id: i64, pairs: &[(&str, String)]) {
+        let changed = {
+            let mut cache = self.cache.write().await;
+            let st = cache.entry(car_id).or_insert_with(|| LiveState::new(car_id));
+            let before = st.clone();
+            for (k, v) in pairs {
+                st.apply(k, v);
+            }
+            let changed = *st != before;
+            if changed {
+                st.updated_at = Some(Ts(Utc::now()));
+            }
+            changed
+        };
+        if changed {
+            self.schedule_broadcast(car_id).await;
+        }
+    }
+
+    async fn schedule_broadcast(self: &Arc<Self>, car_id: i64) {
+        if self.pending.lock().await.insert(car_id) {
+            let hub = self.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(DEBOUNCE).await;
+                hub.pending.lock().await.remove(&car_id);
+                if let Some(st) = hub.get(car_id).await {
+                    let _ = hub.tx.send(LiveEvent { car_id, state: Arc::new(st) });
+                }
+            });
         }
     }
 
@@ -263,6 +349,18 @@ impl LiveHub {
         v
     }
 
+    /// Fills fields TeslaMate does not retain on MQTT from the latest database row, without
+    /// broadcasting. TeslaMate publishes tyre pressures only while the car is awake, so after a
+    /// TeslaMate or broker restart a sleeping car has a live state with no TPMS values even though
+    /// `positions` holds the last readings. Values that arrive over MQTT later still win.
+    /// Returns the merged state, or None when MQTT has nothing for the car.
+    pub async fn backfill(&self, db: &LiveState) -> Option<LiveState> {
+        let mut cache = self.cache.write().await;
+        let st = cache.get_mut(&db.car_id)?;
+        st.fill_unretained_from(db);
+        Some(st.clone())
+    }
+
     /// Applies a message and schedules a debounced broadcast for the car.
     pub async fn ingest(self: &Arc<Self>, prefix: &str, topic: &str, payload: &str) {
         let Some((car_id, key)) = parse_topic(prefix, topic) else { return };
@@ -279,15 +377,8 @@ impl LiveHub {
             }
             changed
         };
-        if changed && self.pending.lock().await.insert(car_id) {
-            let hub = self.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(DEBOUNCE).await;
-                hub.pending.lock().await.remove(&car_id);
-                if let Some(st) = hub.get(car_id).await {
-                    let _ = hub.tx.send(LiveEvent { car_id, state: Arc::new(st) });
-                }
-            });
+        if changed {
+            self.schedule_broadcast(car_id).await;
         }
     }
 }
@@ -375,6 +466,28 @@ mod tests {
         let ts = parse_ts("2026-11-30T14:00:00.123456Z").unwrap();
         assert_eq!(serde_json::to_value(ts).unwrap(), "2026-11-30T14:00:00.123Z");
         assert!(parse_ts("").is_none());
+    }
+
+    #[tokio::test]
+    async fn backfills_tpms_from_database_without_overriding_mqtt() {
+        let hub = Arc::new(LiveHub::new());
+        let mut db = LiveState::new(1);
+        db.tpms_pressure_fl = Some(2.9);
+        db.tpms_pressure_fr = Some(2.8);
+        db.battery_level = Some(10.0);
+        // Nothing from MQTT yet: nothing to merge into.
+        assert!(hub.backfill(&db).await.is_none());
+
+        // Sleeping car after a TeslaMate restart: retained topics only, no TPMS.
+        hub.ingest(P, "teslamate/cars/1/battery_level", "80").await;
+        hub.ingest(P, "teslamate/cars/1/tpms_pressure_fr", "3.1").await;
+        let s = hub.backfill(&db).await.unwrap();
+        assert_eq!(s.tpms_pressure_fl, Some(2.9), "filled from the database");
+        assert_eq!(s.tpms_pressure_fr, Some(3.1), "MQTT value wins");
+        assert_eq!(s.tpms_pressure_rl, None);
+        assert_eq!(s.battery_level, Some(80.0), "only TPMS is backfilled");
+        // Kept in the hub, so SSE snapshots carry it too.
+        assert_eq!(hub.get(1).await.unwrap().tpms_pressure_fl, Some(2.9));
     }
 
     #[test]

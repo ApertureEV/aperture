@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LEGACY_HASH, ROOT_GROUPS, SECTIONS, allRowKeys, hasAdvanced, searchSettings, section, sectionPath, trail } from './settingsNav'
+import { LEGACY_HASH, ROOT_GROUPS, SECTIONS, allRowKeys, hasAdvanced, hiddenSections, rootGroups, searchSettings, section, sectionPath, trail } from './settingsNav'
 
 describe('Settings information architecture', () => {
   it('lists every top-level page once in the root list, child pages under their parent', () => {
@@ -9,9 +9,12 @@ describe('Settings information architecture', () => {
       if (s.parent) {
         expect(root).not.toContain(s.id)
         expect(section(s.parent)).toBeTruthy()
+      } else if (s.replaces) {
+        expect(root).not.toContain(s.id)
+        expect(root).toContain(s.replaces)
       } else expect(root).toContain(s.id)
     }
-    expect(root).toEqual(['account', 'general', 'vehicle', 'charging', 'places', 'ion', 'notifications', 'privacy', 'remote', 'tesla', 'about'])
+    expect(root).toEqual(['account', 'general', 'vehicle', 'charging', 'places', 'ion', 'notifications', 'privacy', 'remote', 'source', 'tesla', 'about'])
   })
 
   it('keeps every migrated setting reachable, with unique ids', () => {
@@ -73,5 +76,24 @@ describe('Settings search', () => {
     expect(searchSettings('zzzz-nothing')).toEqual([])
     expect(searchSettings('privacy').some((x) => !x.row && x.section.id === 'privacy')).toBe(true)
     expect(searchSettings('a', 3).length).toBeLessThanOrEqual(3)
+  })
+})
+
+describe('MyTeslaMate replaces Data source', () => {
+  it('swaps the root row only for a MyTeslaMate mirror', () => {
+    expect(rootGroups('myteslamate').flat()).toContain('myteslamate')
+    expect(rootGroups('myteslamate').flat()).not.toContain('source')
+    for (const p of ['teslamateapi', null, undefined] as const) {
+      expect(rootGroups(p).flat()).toContain('source')
+      expect(rootGroups(p).flat()).not.toContain('myteslamate')
+    }
+  })
+
+  it('search shows only the page that applies', () => {
+    const mtm = searchSettings('api access', 12, hiddenSections('myteslamate'))
+    expect(mtm[0].hl).toBe('myteslamate.access')
+    expect(searchSettings('history import', 12, hiddenSections('myteslamate')).every((r) => r.section.id !== 'source')).toBe(true)
+    expect(searchSettings('api access').some((r) => r.section.id === 'myteslamate')).toBe(false)
+    expect(searchSettings('history import').some((r) => r.hl === 'source.backfill')).toBe(true)
   })
 })

@@ -1,5 +1,6 @@
 //! Geofences: CRUD with drive/charge reassignment, impact preview and cost
-//! recalculation. Every write runs in one transaction.
+//! recalculation. Every write runs in one transaction on TeslaMate's side; schedules and
+//! cost sources live in Aperture's database ([`AppDb`], joined in Rust, written via [`Tx2`]).
 //!
 //! Membership uses TeslaMate's earthdistance test. When a row loses its
 //! geofence (move/resize/delete), it is reassigned to the nearest other
@@ -10,10 +11,11 @@ use std::collections::HashSet;
 
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgRow};
+use sqlx::{PgConnection, PgPool, Row, postgres::PgRow};
 
 use super::{RangeKind, charges, inside, round};
 use crate::{
+    appdb::{AppDb, CommitOrder, Tx2},
     cost::{self, BillingType, Pricing, Session},
     tariff::{self, CostSegment, store::GeofenceTariff},
     time::Ts,
@@ -148,20 +150,20 @@ fn read(r: &PgRow) -> Result<Geofence, sqlx::Error> {
     })
 }
 
-pub async fn list(pool: &PgPool) -> Result<Vec<Geofence>, sqlx::Error> {
+pub async fn list(pool: &PgPool, app: &AppDb) -> Result<Vec<Geofence>, sqlx::Error> {
     let rows = sqlx::query(sqlf!("{SELECT} ORDER BY g.name COLLATE \"C\", g.id")).fetch_all(pool).await?;
     let mut out = rows.iter().map(read).collect::<Result<Vec<_>, _>>()?;
-    let mut tariffs = tariff::store::all(pool).await;
+    let mut tariffs = tariff::store::all(app).await;
     for g in &mut out {
         g.tariff = tariffs.remove(&g.id);
     }
     Ok(out)
 }
 
-pub async fn get(pool: &PgPool, id: i64) -> Result<Option<Geofence>, sqlx::Error> {
+pub async fn get(pool: &PgPool, app: &AppDb, id: i64) -> Result<Option<Geofence>, sqlx::Error> {
     let row = sqlx::query(sqlf!("{SELECT} WHERE g.id = $1")).bind(id).fetch_optional(pool).await?;
     let Some(mut g) = row.as_ref().map(read).transpose()? else { return Ok(None) };
-    g.tariff = tariff::store::get(pool, id).await.ok().flatten();
+    g.tariff = tariff::store::get(app, id).await.ok().flatten();
     Ok(Some(g))
 }
 
@@ -173,14 +175,14 @@ const TARGETS: [(&str, &str, &str); 3] = [
 ];
 
 /// Sets `id` on rows without a geofence whose position is inside the circle.
-async fn assign_unassigned(tx: &mut Transaction<'_, Postgres>, id: i64, i: &GeofenceInput) -> Result<(), sqlx::Error> {
+async fn assign_unassigned(tx: &mut PgConnection, id: i64, i: &GeofenceInput) -> Result<(), sqlx::Error> {
     for (table, gcol, pcol) in TARGETS {
         let sql = format!(
             "UPDATE {table} m SET {gcol} = $4 FROM positions p \
              WHERE m.{pcol} = p.id AND m.{gcol} IS NULL AND {}",
             inside("$1::float8", "$2::float8", "$3::float8", "p")
         );
-        sqlx::query(sqlx::AssertSqlSafe(sql)).bind(i.latitude).bind(i.longitude).bind(i.radius_m()).bind(id).execute(&mut **tx).await?;
+        sqlx::query(sqlx::AssertSqlSafe(sql)).bind(i.latitude).bind(i.longitude).bind(i.radius_m()).bind(id).execute(&mut *tx).await?;
     }
     Ok(())
 }
@@ -188,7 +190,7 @@ async fn assign_unassigned(tx: &mut Transaction<'_, Postgres>, id: i64, i: &Geof
 /// Rows assigned to `id` whose position is not inside the circle (or all of
 /// them when `circle` is `None`) move to the nearest other containing geofence,
 /// or `NULL`.
-async fn release(tx: &mut Transaction<'_, Postgres>, id: i64, circle: Option<&GeofenceInput>) -> Result<(), sqlx::Error> {
+async fn release(tx: &mut PgConnection, id: i64, circle: Option<&GeofenceInput>) -> Result<(), sqlx::Error> {
     for (table, gcol, pcol) in TARGETS {
         let outside = match circle {
             Some(_) => format!("AND NOT {}", inside("$2::float8", "$3::float8", "$4::float8", "p")),
@@ -206,29 +208,51 @@ async fn release(tx: &mut Transaction<'_, Postgres>, id: i64, circle: Option<&Ge
         if let Some(c) = circle {
             q = q.bind(c.latitude).bind(c.longitude).bind(c.radius_m());
         }
-        q.execute(&mut **tx).await?;
+        q.execute(&mut *tx).await?;
         // Rows without a position cannot be re-tested; clear them on delete.
         if circle.is_none() {
             sqlx::query(sqlf!("UPDATE {table} SET {gcol} = NULL WHERE {gcol} = $1"))
                 .bind(id)
-                .execute(&mut **tx)
+                .execute(&mut *tx)
                 .await?;
         }
     }
     Ok(())
 }
 
+/// Gives every row without a geofence the nearest geofence that contains its position, as
+/// TeslaMate does when it records a drive or charge. Used by the TeslaMateApi mirror, whose
+/// rows arrive without geofence ids (TeslaMateApi does not expose geofences). Returns the
+/// number of rows assigned.
+pub async fn assign_all_unassigned(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let mut n = 0;
+    for (table, gcol, pcol) in TARGETS {
+        let sql = format!(
+            "UPDATE {table} m SET {gcol} = ( \
+                SELECT g.id FROM geofences g WHERE {inside_g} \
+                ORDER BY earth_distance(ll_to_earth(g.latitude, g.longitude), ll_to_earth(p.latitude, p.longitude)) \
+                LIMIT 1) \
+             FROM positions p WHERE m.{pcol} = p.id AND m.{gcol} IS NULL \
+               AND EXISTS (SELECT 1 FROM geofences g WHERE {inside_g})",
+            inside_g = inside("g.latitude", "g.longitude", "g.radius", "p"),
+        );
+        n += sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await?.rows_affected();
+    }
+    Ok(n)
+}
+
 const NOW_SQL: &str = "date_trunc('second', timezone('UTC', now()))";
 
-pub async fn create(pool: &PgPool, i: &GeofenceInput) -> Result<Geofence, sqlx::Error> {
+pub async fn create(pool: &PgPool, app: &AppDb, i: &GeofenceInput) -> Result<Geofence, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let id = create_in(&mut tx, i).await?;
     tx.commit().await?;
-    get(pool, id).await?.ok_or(sqlx::Error::RowNotFound)
+    get(pool, app, id).await?.ok_or(sqlx::Error::RowNotFound)
 }
 
-/// Creates a geofence inside `tx` and assigns unassigned rows inside it. Returns the new id.
-pub async fn create_in(tx: &mut Transaction<'_, Postgres>, i: &GeofenceInput) -> Result<i64, sqlx::Error> {
+/// Creates a geofence inside `tx` (TeslaMate's side) and assigns unassigned rows inside it.
+/// Returns the new id.
+pub async fn create_in(tx: &mut PgConnection, i: &GeofenceInput) -> Result<i64, sqlx::Error> {
     let id: i64 = sqlx::query_scalar(sqlf!(
         "INSERT INTO geofences (name, latitude, longitude, radius, billing_type, cost_per_unit, session_fee, inserted_at, updated_at) \
          VALUES ($1, $2::numeric, $3::numeric, $4::float8, $5::text::billing_type, $6::numeric, $7::numeric, {NOW_SQL}, {NOW_SQL}) \
@@ -241,23 +265,35 @@ pub async fn create_in(tx: &mut Transaction<'_, Postgres>, i: &GeofenceInput) ->
     .bind(&i.billing_type)
     .bind(i.cost_per_unit)
     .bind(i.session_fee)
-    .fetch_one(&mut **tx)
+    .fetch_one(&mut *tx)
     .await?;
     assign_unassigned(tx, id, i).await?;
     Ok(id)
 }
 
-pub async fn update(pool: &PgPool, id: i64, i: &GeofenceInput) -> Result<Option<Geofence>, sqlx::Error> {
-    let mut tx = pool.begin().await?;
+pub async fn update(pool: &PgPool, app: &AppDb, id: i64, i: &GeofenceInput) -> Result<Option<Geofence>, sqlx::Error> {
+    let mut tx = Tx2::begin(pool, app).await?;
     if !update_in(&mut tx, id, i).await? {
         return Ok(None);
     }
-    tx.commit().await?;
-    get(pool, id).await
+    tx.commit(UPDATE_COMMIT_ORDER).await?;
+    get(pool, app, id).await
 }
 
+/// How [`update_in`] commits with two databases: Aperture's side first, because a flat price
+/// may move from the geofence into the enabled schedule's `saved_flat`
+/// (`tariff::store::after_geofence_update`). A crash in between leaves the price on the
+/// geofence as well: nothing is lost, and the next save moves it again.
+pub const UPDATE_COMMIT_ORDER: CommitOrder = CommitOrder::AppFirst;
+
+/// How [`delete_in`] commits with two databases: TeslaMate's side first. A crash in between
+/// leaves an orphan `geofence_tariffs` row for an id that no longer exists (ids are never
+/// reused; it is ignored). The other way round could lose the flat price of a geofence
+/// that still exists.
+pub const DELETE_COMMIT_ORDER: CommitOrder = CommitOrder::TmFirst;
+
 /// Updates a geofence inside `tx` and reassigns membership. Returns false if it does not exist.
-pub async fn update_in(tx: &mut Transaction<'_, Postgres>, id: i64, i: &GeofenceInput) -> Result<bool, sqlx::Error> {
+pub async fn update_in(tx: &mut Tx2, id: i64, i: &GeofenceInput) -> Result<bool, sqlx::Error> {
     let n = sqlx::query(sqlf!(
         "UPDATE geofences SET name = $2, latitude = $3::numeric, longitude = $4::numeric, radius = $5::float8, \
          billing_type = $6::text::billing_type, cost_per_unit = $7::numeric, session_fee = $8::numeric, \
@@ -271,53 +307,53 @@ pub async fn update_in(tx: &mut Transaction<'_, Postgres>, id: i64, i: &Geofence
     .bind(&i.billing_type)
     .bind(i.cost_per_unit)
     .bind(i.session_fee)
-    .execute(&mut **tx)
+    .execute(tx.tm())
     .await?
     .rows_affected();
     if n == 0 {
         return Ok(false);
     }
-    release(tx, id, Some(i)).await?;
-    assign_unassigned(tx, id, i).await?;
+    release(tx.tm(), id, Some(i)).await?;
+    assign_unassigned(tx.tm(), id, i).await?;
     // With an enabled schedule, flat prices are kept aside instead of on the geofence.
     tariff::store::after_geofence_update(tx, id).await?;
     Ok(true)
 }
 
-pub async fn delete(pool: &PgPool, id: i64) -> Result<bool, sqlx::Error> {
-    let mut tx = pool.begin().await?;
+pub async fn delete(pool: &PgPool, app: &AppDb, id: i64) -> Result<bool, sqlx::Error> {
+    let mut tx = Tx2::begin(pool, app).await?;
     if !delete_in(&mut tx, id).await? {
         return Ok(false);
     }
-    tx.commit().await?;
+    tx.commit(DELETE_COMMIT_ORDER).await?;
     Ok(true)
 }
 
 /// Deletes a geofence inside `tx` (references are moved or nulled first). Returns false if it does not exist.
-pub async fn delete_in(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<bool, sqlx::Error> {
+pub async fn delete_in(tx: &mut Tx2, id: i64) -> Result<bool, sqlx::Error> {
     let exists = sqlx::query_scalar::<_, i32>("SELECT 1 FROM geofences WHERE id = $1 FOR UPDATE")
         .bind(id)
-        .fetch_optional(&mut **tx)
+        .fetch_optional(tx.tm())
         .await?
         .is_some();
     if !exists {
         return Ok(false);
     }
-    release(tx, id, None).await?;
+    release(tx.tm(), id, None).await?;
     tariff::store::forget_in(tx, id).await?;
-    sqlx::query("DELETE FROM geofences WHERE id = $1").bind(id).execute(&mut **tx).await?;
+    sqlx::query("DELETE FROM geofences WHERE id = $1").bind(id).execute(tx.tm()).await?;
     Ok(true)
 }
 
-/// The editable fields of a geofence, locked `FOR UPDATE` inside `tx`.
-pub async fn input_for_update(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<Option<GeofenceInput>, sqlx::Error> {
+/// The editable fields of a geofence, locked `FOR UPDATE` inside `tx` (TeslaMate's side).
+pub async fn input_for_update(tx: &mut PgConnection, id: i64) -> Result<Option<GeofenceInput>, sqlx::Error> {
     let row = sqlx::query(
         "SELECT name, latitude::float8 AS latitude, longitude::float8 AS longitude, radius::float8 AS radius, \
          billing_type::text AS billing_type, cost_per_unit::float8 AS cost_per_unit, session_fee::float8 AS session_fee \
          FROM geofences WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
-    .fetch_optional(&mut **tx)
+    .fetch_optional(&mut *tx)
     .await?;
     row.map(|r| {
         Ok(GeofenceInput {
@@ -452,13 +488,14 @@ struct Considered {
 /// exist (else no schedule, no manual protection, no source bookkeeping).
 pub async fn recalculate(
     pool: &PgPool,
+    app: &AppDb,
     rk: RangeKind,
     id: i64,
     opts: RecalcOptions,
     aperture_tables: bool,
 ) -> Result<Option<RecalcResult>, sqlx::Error> {
-    let Some(g) = get(pool, id).await? else { return Ok(None) };
-    let schedule = if aperture_tables { tariff::store::enabled_schedule(pool, id).await } else { None };
+    let Some(g) = get(pool, app, id).await? else { return Ok(None) };
+    let schedule = if aperture_tables { tariff::store::enabled_schedule(app, id).await } else { None };
     let pricing = Pricing {
         billing_type: BillingType::parse(&g.billing_type).unwrap_or(BillingType::PerKwh),
         cost_per_unit: g.cost_per_unit,
@@ -471,7 +508,7 @@ pub async fn recalculate(
         .filter(|(c, _)| !(opts.only_empty && c.cost.is_some()))
         .collect();
     let manual: HashSet<i64> = if aperture_tables {
-        tariff::store::manual_ids(pool, &rows.iter().map(|(c, _)| (c.id, c.cost)).collect::<Vec<_>>()).await?
+        tariff::store::manual_ids(app, &rows.iter().map(|(c, _)| (c.id, c.cost)).collect::<Vec<_>>()).await?
     } else {
         HashSet::new()
     };
@@ -510,7 +547,7 @@ pub async fn recalculate(
     if !opts.dry_run && (!changed.is_empty() || schedule.is_some()) {
         let ids: Vec<i64> = changed.iter().map(|c| c.id).collect();
         let costs: Vec<Option<f64>> = changed.iter().map(|c| c.after).collect();
-        let mut tx = pool.begin().await?;
+        let mut tx = Tx2::begin(pool, app).await?;
         sqlx::query(
             "UPDATE charging_processes cp SET cost = u.cost::numeric \
              FROM UNNEST($1::int8[], $2::float8[]) AS u(id, cost) \
@@ -519,22 +556,25 @@ pub async fn recalculate(
         .bind(&ids)
         .bind(&costs)
         .bind(id)
-        .execute(&mut *tx)
+        .execute(tx.tm())
         .await?;
         if aperture_tables {
             if schedule.is_some() {
                 // Every session priced by the schedule (changed or not) now has source `schedule`.
                 for c in &considered {
-                    tariff::store::record_schedule_source(&mut tx, c.id, c.after).await?;
+                    tariff::store::record_schedule_source(tx.app(), c.id, c.after).await?;
                 }
             } else if !ids.is_empty() {
                 sqlx::query("DELETE FROM aperture.cost_sources WHERE charge_id = ANY($1) AND source IN ('manual', 'schedule')")
                     .bind(&ids)
-                    .execute(&mut *tx)
+                    .execute(tx.app())
                     .await?;
             }
         }
-        tx.commit().await?;
+        // Costs first: a crash in between leaves the old sources, which no longer match the new
+        // costs and are therefore ignored. Removing the sources first could instead drop the
+        // `manual` protection of costs that were not rewritten yet.
+        tx.commit(CommitOrder::TmFirst).await?;
     }
 
     Ok(Some(RecalcResult {

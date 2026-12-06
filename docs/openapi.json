@@ -2142,6 +2142,17 @@
                 "dc"
               ]
             }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Only sessions of this charging network (a `NetworkKey`; filtered after classification).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^[a-z0-9_]{1,40}$"
+            }
           }
         ],
         "responses": {
@@ -2295,6 +2306,233 @@
           },
           "400": {
             "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/cars/{id}/charges/networks": {
+      "get": {
+        "tags": [
+          "charges"
+        ],
+        "summary": "Every session in the window grouped by the network it charged on.",
+        "operationId": "charges_networks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Car id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "bucket",
+            "in": "query",
+            "description": "Default `month`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "`day` | `week` | `month` | `year` (default `month`).",
+              "enum": [
+                "day",
+                "week",
+                "month",
+                "year"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-network spend, energy and stations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChargingNetworks"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/cars/{id}/charges/networks/{key}/curve": {
+      "get": {
+        "tags": [
+          "charges"
+        ],
+        "summary": "Charging curve of one network: power against state of charge, per session and typical, plus a monthly trend.",
+        "operationId": "charges_network_curve",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Car id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "description": "Network key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^[a-z0-9_]{1,40}$"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Inclusive start (ISO-8601).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Exclusive end (ISO-8601).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The network's charging curve (empty arrays when it has no sessions in the window)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkCurve"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid network key",
             "content": {
               "application/json": {
                 "schema": {
@@ -10185,6 +10423,650 @@
         ]
       }
     },
+    "/api/v1/setup": {
+      "get": {
+        "tags": [
+          "mirror"
+        ],
+        "summary": "First-run state: what the onboarding needs.",
+        "operationId": "mirror_setup_status",
+        "responses": {
+          "200": {
+            "description": "Setup status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/mirror": {
+      "get": {
+        "tags": [
+          "mirror"
+        ],
+        "summary": "Data source and mirror sync status. Present in every mode; while no mirror is configured\nonly `source` is meaningful.",
+        "operationId": "mirror_status",
+        "responses": {
+          "200": {
+            "description": "Mirror status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/mirror/sync": {
+      "post": {
+        "tags": [
+          "mirror"
+        ],
+        "summary": "Starts a sync run now (in the background); 202 with the status. 409 `busy` while a run\nis active; 404 `not_found` while no mirror is configured.",
+        "operationId": "mirror_sync",
+        "parameters": [
+          {
+            "name": "X-Aperture",
+            "in": "header",
+            "description": "CSRF guard; must be `1`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No mirror is configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A run is already active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`payload_too_large`: the body is over the limit (64 KiB)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`: a body that is not `application/json`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/mirror/test": {
+      "post": {
+        "tags": [
+          "mirror"
+        ],
+        "summary": "Dry run against a TeslaMateApi (`/cars` + `/globalsettings`); stores nothing. Upstream\nfailures are 200 with `ok: false`.",
+        "operationId": "mirror_test",
+        "parameters": [
+          {
+            "name": "X-Aperture",
+            "in": "header",
+            "description": "CSRF guard; must be `1`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MirrorConfigInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Test result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorTestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` or `egress_blocked`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`payload_too_large`: the body is over the limit (64 KiB)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`: a body that is not `application/json`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/mirror/config": {
+      "put": {
+        "tags": [
+          "mirror"
+        ],
+        "summary": "Saves the mirror config (after the same test) and switches to mirror mode without a restart.",
+        "operationId": "mirror_put_mirror_config",
+        "parameters": [
+          {
+            "name": "X-Aperture",
+            "in": "header",
+            "description": "CSRF guard; must be `1`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MirrorConfigInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Mirror status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`, `egress_blocked` or `mirror_test_failed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`set_via_env`, `teslamate_mode`, `no_app_database`, `mirror_not_empty`, `busy`, `not_a_mirror_database`, `encryption_key_missing` or `state_not_writable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`payload_too_large`: the body is over the limit (64 KiB)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`: a body that is not `application/json`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "mirror"
+        ],
+        "summary": "Forgets the config saved in Settings and stops syncing; the mirrored data stays.",
+        "operationId": "mirror_delete_mirror_config",
+        "parameters": [
+          {
+            "name": "X-Aperture",
+            "in": "header",
+            "description": "CSRF guard; must be `1`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Mirror status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No config is saved in Settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`set_via_env` or `busy`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`payload_too_large`: the body is over the limit (64 KiB)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`: a body that is not `application/json`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/stream": {
       "get": {
         "tags": [
@@ -11608,6 +12490,17 @@
                 "type": "null"
               }
             ]
+          },
+          "network": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NetworkRef",
+                "description": "The charging network (see `crate::networks`); null only when `kind` is null and nothing identifies it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -11773,6 +12666,34 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "ChargingNetworks": {
+        "type": "object",
+        "description": "`ChargingNetworks` in docs/API.md.",
+        "required": [
+          "totals",
+          "networks",
+          "buckets"
+        ],
+        "properties": {
+          "totals": {
+            "$ref": "#/components/schemas/NetworkTotals"
+          },
+          "networks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetworkStats"
+            },
+            "description": "Most cost first (null = 0), then energy, then name."
+          },
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetworkBucket"
+            },
+            "description": "Chronological; only buckets with sessions."
           }
         }
       },
@@ -12076,6 +12997,14 @@
             "format": "int64"
           }
         }
+      },
+      "DataSource": {
+        "type": "string",
+        "description": "`DataSource` in docs/API.md.",
+        "enum": [
+          "teslamate",
+          "teslamateapi"
+        ]
       },
       "DayRate": {
         "type": "object",
@@ -14016,6 +14945,8 @@
           "status",
           "db",
           "mqtt",
+          "teslamate_schema",
+          "source",
           "version",
           "egress",
           "car_control"
@@ -14035,6 +14966,13 @@
               "string",
               "null"
             ]
+          },
+          "teslamate_schema": {
+            "$ref": "#/components/schemas/SchemaStatus"
+          },
+          "source": {
+            "$ref": "#/components/schemas/DataSource",
+            "description": "Where TeslaMate data comes from (docs/API.md \"Data source: TeslaMateApi mirror\")."
           },
           "version": {
             "type": "string"
@@ -15321,6 +16259,334 @@
           }
         }
       },
+      "MirrorAuth": {
+        "type": "string",
+        "enum": [
+          "basic",
+          "bearer"
+        ]
+      },
+      "MirrorConfigInput": {
+        "type": "object",
+        "description": "`MirrorConfigInput` in docs/API.md.",
+        "required": [
+          "url",
+          "auth",
+          "token"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "`https://<instance>.api.myteslamate.com`, or `http(s)://` on the private network.",
+            "maxLength": 255
+          },
+          "auth": {
+            "$ref": "#/components/schemas/MirrorAuth"
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Basic: default = the instance name of a MyTeslaMate host.",
+            "maxLength": 128
+          },
+          "token": {
+            "type": "string",
+            "format": "password",
+            "description": "Password (basic) or API token (bearer). Write-only.",
+            "maxLength": 512,
+            "minLength": 8
+          },
+          "reset": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`PUT` only: switching to another instance empties the mirrored TeslaMate tables first."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MirrorConfigSource": {
+        "type": "string",
+        "description": "Where the mirror config came from (`MirrorStatus.config_source`).",
+        "enum": [
+          "env",
+          "file",
+          "settings"
+        ]
+      },
+      "MirrorCounts": {
+        "type": "object",
+        "description": "`MirrorStatus.counts` in docs/API.md.",
+        "required": [
+          "cars",
+          "drives",
+          "drives_with_path",
+          "charges",
+          "charges_with_curve",
+          "updates"
+        ],
+        "properties": {
+          "cars": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "drives": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "drives_with_path": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "charges": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "charges_with_curve": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updates": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MirrorProvider": {
+        "type": "string",
+        "description": "`MirrorProvider` in docs/API.md: MyTeslaMate's hosted add-on or a self-hosted TeslaMateApi.",
+        "enum": [
+          "myteslamate",
+          "teslamateapi"
+        ]
+      },
+      "MirrorStatus": {
+        "type": "object",
+        "description": "`MirrorStatus` in docs/API.md.",
+        "required": [
+          "source",
+          "syncing",
+          "counts",
+          "backfill_complete"
+        ],
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/DataSource"
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "TeslaMateApi host, never the token."
+          },
+          "auth": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorAuth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "token_last4": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reachable": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Result of the last request; `null` before the first."
+          },
+          "blocked_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "E.g. Ultra Secure Mode blocks an external host."
+          },
+          "syncing": {
+            "type": "boolean"
+          },
+          "last_sync_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Iso"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_success_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Iso"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "live_polled_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Iso",
+                "description": "Last successful `/status` poll."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "counts": {
+            "$ref": "#/components/schemas/MirrorCounts"
+          },
+          "backfill_complete": {
+            "type": "boolean",
+            "description": "Every finished drive/charge has its detail."
+          },
+          "config_source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorConfigSource",
+                "description": "Where the config came from; `null` while no mirror is configured."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorProvider",
+                "description": "`myteslamate` for a `*.api.myteslamate.com` host, else `teslamateapi`; `null` while none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Basic-auth user name (not a secret); `null` for bearer."
+          }
+        }
+      },
+      "MirrorTestCar": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "MirrorTestErrorCode": {
+        "type": "string",
+        "enum": [
+          "blocked",
+          "unauthorized",
+          "addon_off",
+          "unreachable",
+          "upstream"
+        ]
+      },
+      "MirrorTestResult": {
+        "type": "object",
+        "description": "`MirrorTestResult` in docs/API.md.",
+        "required": [
+          "ok",
+          "provider",
+          "cars"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/MirrorProvider"
+          },
+          "cars": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MirrorTestCar"
+            }
+          },
+          "units": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorUnits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Safe, user-facing; never the token or a URL path."
+          },
+          "error_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorTestErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "MirrorUnits": {
+        "type": "object",
+        "description": "TeslaMate's display units (`/globalsettings`).",
+        "required": [
+          "length",
+          "temperature"
+        ],
+        "properties": {
+          "length": {
+            "type": "string",
+            "description": "`km` | `mi`"
+          },
+          "temperature": {
+            "type": "string",
+            "description": "`C` | `F`"
+          }
+        }
+      },
       "Mode": {
         "type": "string",
         "enum": [
@@ -15382,6 +16648,392 @@
             "type": "integer",
             "format": "int64",
             "description": "Calls whose model has no known price (local / custom models): not counted in `spent_usd`."
+          }
+        }
+      },
+      "NetworkBucket": {
+        "type": "object",
+        "required": [
+          "start",
+          "networks"
+        ],
+        "properties": {
+          "start": {
+            "$ref": "#/components/schemas/Iso"
+          },
+          "networks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetworkBucketEntry"
+            },
+            "description": "Only networks with sessions, in the order of `ChargingNetworks.networks`."
+          }
+        }
+      },
+      "NetworkBucketEntry": {
+        "type": "object",
+        "required": [
+          "key",
+          "sessions",
+          "energy_added_kwh"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "energy_added_kwh": {
+            "type": "number",
+            "format": "double"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "NetworkCurve": {
+        "type": "object",
+        "description": "`NetworkCurve` in docs/API.md.",
+        "required": [
+          "key",
+          "name",
+          "typical",
+          "sessions",
+          "trend"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "typical": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypicalPoint"
+            },
+            "description": "Bins with ≥ 1 session, ascending soc."
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetworkCurveSession"
+            },
+            "description": "Newest first, ≤ 40."
+          },
+          "trend": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrendPoint"
+            },
+            "description": "Chronological, per month (UTC)."
+          }
+        }
+      },
+      "NetworkCurveSession": {
+        "type": "object",
+        "description": "`NetworkCurveSession` in docs/API.md.",
+        "required": [
+          "charge_id",
+          "start_date",
+          "station",
+          "points"
+        ],
+        "properties": {
+          "charge_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "start_date": {
+            "$ref": "#/components/schemas/Iso"
+          },
+          "station": {
+            "type": "string",
+            "description": "As `StationStats.name`."
+          },
+          "soc_start": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "soc_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "power_max_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "energy_added_kwh": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "outside_temp_avg": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "description": "`[soc bin, kW]`, ascending soc."
+          }
+        }
+      },
+      "NetworkKind": {
+        "type": "string",
+        "description": "`ac` | `dc`",
+        "enum": [
+          "ac",
+          "dc"
+        ]
+      },
+      "NetworkRef": {
+        "type": "object",
+        "description": "`NetworkRef` in docs/API.md.",
+        "required": [
+          "key",
+          "name",
+          "source"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "A known key or a slug: `^[a-z0-9_]{1,40}$`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/NetworkSource"
+          }
+        }
+      },
+      "NetworkSource": {
+        "type": "string",
+        "description": "Where a session's network came from.",
+        "enum": [
+          "tesla_bill",
+          "teslamate",
+          "dcfc",
+          "name",
+          "kind"
+        ]
+      },
+      "NetworkStats": {
+        "type": "object",
+        "description": "`NetworkStats` in docs/API.md.",
+        "required": [
+          "key",
+          "name",
+          "kind",
+          "sessions",
+          "priced_sessions",
+          "free_sessions",
+          "energy_added_kwh",
+          "energy_used_kwh",
+          "duration_min",
+          "share_energy",
+          "first_date",
+          "last_date",
+          "stations"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NetworkKind",
+            "description": "The kind of most of its sessions; ties → dc."
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "priced_sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions with a known cost.",
+            "minimum": 0
+          },
+          "free_sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions with cost = 0.",
+            "minimum": 0
+          },
+          "energy_added_kwh": {
+            "type": "number",
+            "format": "double"
+          },
+          "energy_used_kwh": {
+            "type": "number",
+            "format": "double"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Σ known costs."
+          },
+          "cost_per_kwh": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Σ cost / Σ added over priced sessions."
+          },
+          "cost_per_session": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Σ cost / priced_sessions."
+          },
+          "duration_min": {
+            "type": "number",
+            "format": "double"
+          },
+          "avg_duration_min": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "avg_energy_kwh": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "avg_power_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Σ added / Σ hours (sessions with duration > 0)."
+          },
+          "power_max_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "avg_soc_start": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "avg_soc_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "share_cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "0..1 of the window's Σ cost."
+          },
+          "share_energy": {
+            "type": "number",
+            "format": "double",
+            "description": "0..1 of the window's Σ added."
+          },
+          "first_date": {
+            "$ref": "#/components/schemas/Iso"
+          },
+          "last_date": {
+            "$ref": "#/components/schemas/Iso"
+          },
+          "stations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StationStats"
+            },
+            "description": "≤ 20, most sessions first, then energy."
+          }
+        }
+      },
+      "NetworkTotals": {
+        "type": "object",
+        "required": [
+          "sessions",
+          "energy_added_kwh",
+          "duration_min",
+          "networks"
+        ],
+        "properties": {
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "energy_added_kwh": {
+            "type": "number",
+            "format": "double"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "duration_min": {
+            "type": "number",
+            "format": "double"
+          },
+          "networks": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -15849,6 +17501,17 @@
                     {
                       "$ref": "#/components/schemas/BillBrief",
                       "description": "The Tesla-billed session matched to this charge (Tesla Fleet connection), if any."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "network": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/NetworkRef",
+                      "description": "The charging network (see `crate::networks`); null only when `kind` is null and nothing identifies it."
                     },
                     {
                       "type": "null"
@@ -17687,6 +19350,102 @@
           }
         }
       },
+      "SchemaFeature": {
+        "type": "string",
+        "description": "A part of the UI that depends on TeslaMate's schema.",
+        "enum": [
+          "core",
+          "dashboard",
+          "drives",
+          "charges",
+          "costs",
+          "geofences",
+          "map",
+          "insights"
+        ]
+      },
+      "SchemaProblem": {
+        "type": "object",
+        "required": [
+          "kind",
+          "object",
+          "features"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SchemaProblemKind"
+          },
+          "object": {
+            "type": "string",
+            "description": "`cars`, `positions.elevation`, `billing_type.per_minute`, `earthdistance`, `UPDATE drives`."
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchemaFeature"
+            }
+          }
+        }
+      },
+      "SchemaProblemKind": {
+        "type": "string",
+        "enum": [
+          "table",
+          "column",
+          "enum_value",
+          "extension",
+          "privilege"
+        ]
+      },
+      "SchemaReport": {
+        "type": "object",
+        "required": [
+          "status",
+          "problems",
+          "affected"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/SchemaStatus"
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "RFC 3339; null until the first check."
+          },
+          "teslamate_schema_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "TeslaMate's latest migration (`schema_migrations`), e.g. `\"20261102130000\"`."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchemaProblem"
+            }
+          },
+          "affected": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchemaFeature"
+            },
+            "description": "Union of `problems[].features`, sorted."
+          }
+        }
+      },
+      "SchemaStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "mismatch",
+          "unchecked"
+        ]
+      },
       "SecurityEffective": {
         "type": "object",
         "required": [
@@ -17866,7 +19625,8 @@
           "app",
           "car_control",
           "car_commands",
-          "view_only"
+          "view_only",
+          "teslamate_schema"
         ],
         "properties": {
           "teslamate": {
@@ -17895,6 +19655,47 @@
           "view_only": {
             "type": "boolean",
             "description": "View-only mode is on (Settings or APERTURE_VIEW_ONLY): the UI shows no edit controls."
+          },
+          "teslamate_schema": {
+            "$ref": "#/components/schemas/SchemaReport",
+            "description": "TeslaMate schema check (docs/API.md \"TeslaMate schema check\")."
+          }
+        }
+      },
+      "SetupState": {
+        "type": "string",
+        "description": "`SetupState` in docs/API.md.",
+        "enum": [
+          "unconfigured",
+          "teslamate",
+          "myteslamate",
+          "teslamateapi"
+        ]
+      },
+      "SetupStatus": {
+        "type": "object",
+        "description": "`SetupStatus` in docs/API.md.",
+        "required": [
+          "state",
+          "can_configure_mirror",
+          "encryption",
+          "view_only"
+        ],
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/SetupState"
+          },
+          "can_configure_mirror": {
+            "type": "boolean",
+            "description": "`PUT /api/v1/mirror/config` can work (no `DATABASE_*`, Aperture's own database, not set via env)."
+          },
+          "encryption": {
+            "type": "boolean",
+            "description": "The master key is loaded: the password/token can be saved."
+          },
+          "view_only": {
+            "type": "boolean",
+            "description": "View-only mode: nothing can be saved."
           }
         }
       },
@@ -18253,6 +20054,91 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "StationStats": {
+        "type": "object",
+        "description": "`StationStats` in docs/API.md.",
+        "required": [
+          "name",
+          "sessions",
+          "energy_added_kwh",
+          "duration_min",
+          "last_date"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "DCFC station name, else the Tesla bill's site name, else geofence name, else address, else \"Unknown\"."
+          },
+          "geofence_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "latitude": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Of the most recent session."
+          },
+          "longitude": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "energy_added_kwh": {
+            "type": "number",
+            "format": "double"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "cost_per_kwh": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Over priced sessions only."
+          },
+          "duration_min": {
+            "type": "number",
+            "format": "double"
+          },
+          "avg_power_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Σ added / Σ hours."
+          },
+          "power_max_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "last_date": {
+            "$ref": "#/components/schemas/Iso"
           }
         }
       },
@@ -19014,6 +20900,45 @@
           }
         }
       },
+      "TrendPoint": {
+        "type": "object",
+        "required": [
+          "start",
+          "sessions"
+        ],
+        "properties": {
+          "start": {
+            "$ref": "#/components/schemas/Iso",
+            "description": "Month (UTC)."
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "avg_power_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "power_max_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "cost_per_kwh": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
       "TripDetail": {
         "allOf": [
           {
@@ -19230,6 +21155,30 @@
               "type": "integer",
               "format": "int64"
             }
+          }
+        }
+      },
+      "TypicalPoint": {
+        "type": "object",
+        "required": [
+          "soc",
+          "power_kw",
+          "sessions"
+        ],
+        "properties": {
+          "soc": {
+            "type": "number",
+            "format": "double"
+          },
+          "power_kw": {
+            "type": "number",
+            "format": "double",
+            "description": "Median of the sessions' bin values."
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -20112,6 +22061,10 @@
     {
       "name": "tesla",
       "description": "Tesla connection: billed sessions and FSD miles (optional)"
+    },
+    {
+      "name": "mirror",
+      "description": "TeslaMateApi mirror data source (APERTURE_SOURCE=teslamateapi)"
     },
     {
       "name": "commands",

@@ -119,14 +119,15 @@ impl Dcfc {
     }
 
     /// Creates the DCFC tables once (unless `no_migrate`). Returns whether they are usable.
-    pub async fn ensure_schema(&self, pool: &PgPool, no_migrate: bool) -> bool {
+    pub async fn ensure_schema(&self, app: &crate::appdb::AppDb, no_migrate: bool) -> bool {
+        let pool = app.pg();
         *self
             .schema
             .get_or_init(|| async {
                 if no_migrate {
                     return sqlx::query("SELECT 1 FROM aperture.price_suggestions LIMIT 1").execute(pool).await.is_ok();
                 }
-                match store::ensure_schema(pool).await {
+                match store::ensure_schema(app).await {
                     Ok(()) => true,
                     Err(e) => {
                         tracing::warn!(error = %e, "could not create DCFC tables; the DCFC integration is unavailable");
@@ -145,7 +146,7 @@ impl Dcfc {
         self.wake.notify_one();
     }
 
-    pub async fn status(&self, pool: Option<&PgPool>, enabled: bool, configured: bool) -> SyncStatus {
+    pub async fn status(&self, pool: Option<&crate::appdb::AppDb>, enabled: bool, configured: bool) -> SyncStatus {
         let st = self.state.lock().map(|s| s.clone()).unwrap_or_default();
         let pending = match pool {
             Some(p) => store::pending_count(p).await.unwrap_or(0),
@@ -182,16 +183,17 @@ enum Outcome {
     NoPrice,
 }
 
-/// Matches and prices one session.
+/// Matches and prices one session. `dbs`: TeslaMate's data, Aperture's own database.
 async fn process_one(
     dcfc: &Dcfc,
-    pool: &PgPool,
+    dbs: (&PgPool, &crate::appdb::AppDb),
     key: &Secret,
     s: &SessionRow,
     cfg: &DcfcSettings,
     mode: Mode,
     fx: Option<&str>,
 ) -> Result<Outcome, DcfcError> {
+    let (tm, pool) = dbs;
     let (skey, rl, rg) = matcher::search_key(s.lat, s.lng);
     let stations = match store::cached_search(pool, &skey).await.ok().flatten() {
         Some(st) => st,
@@ -267,7 +269,7 @@ async fn process_one(
         }
         // Auto writes app-currency money only: USD, or a converted cost.
         let auto = mode == Mode::Auto && (fx.is_none() || new.converted.is_some());
-        let stored = store::insert(pool, &new, auto).await.map_err(|e| DcfcError::Upstream(format!("database: {e}")))?;
+        let stored = store::insert(tm, pool, &new, auto).await.map_err(|e| DcfcError::Upstream(format!("database: {e}")))?;
         return Ok(match stored {
             Some(status) => Outcome::Suggested(status),
             None => Outcome::CostSet,
@@ -281,7 +283,7 @@ async fn process_one(
 pub async fn run_once(st: &crate::AppState, retry: bool, only: Option<i64>) -> Result<RunResult, String> {
     let dcfc = &st.dcfc;
     let Ok(_guard) = dcfc.run_lock.try_lock() else { return Err("a sync is already running".into()) };
-    let Some(pool) = st.db.as_ref() else { return Err("database not configured".into()) };
+    let (Some(tm), Some(pool)) = (st.db(), st.app_db.as_ref()) else { return Err("database not configured".into()) };
     let Some((key, _)) = resolve_key(&st.cfg, &st.secrets) else { return Err("no API key configured".into()) };
     if !dcfc.ensure_schema(pool, st.cfg.no_migrate).await {
         return Err("DCFC tables are not available".into());
@@ -296,7 +298,7 @@ pub async fn run_once(st: &crate::AppState, retry: bool, only: Option<i64>) -> R
     }
     let mut res = RunResult::default();
     let mut err: Option<String> = None;
-    let mut sessions = match store::candidates(pool, false, SESSIONS_PER_RUN, only).await {
+    let mut sessions = match store::candidates(tm, pool, false, SESSIONS_PER_RUN, only).await {
         Ok(v) => v,
         Err(e) => {
             tracing::warn!(error = %e, "DCFC: could not list sessions");
@@ -305,7 +307,7 @@ pub async fn run_once(st: &crate::AppState, retry: bool, only: Option<i64>) -> R
         }
     };
     if retry && only.is_none() {
-        match store::candidates(pool, true, SESSIONS_PER_RUN, None).await {
+        match store::candidates(tm, pool, true, SESSIONS_PER_RUN, None).await {
             Ok(v) => sessions.extend(v),
             Err(e) => tracing::warn!(error = %e, "DCFC: could not list retry sessions"),
         }
@@ -316,7 +318,7 @@ pub async fn run_once(st: &crate::AppState, retry: bool, only: Option<i64>) -> R
             break;
         }
         res.processed += 1;
-        match process_one(dcfc, pool, &key, s, &cfg, mode, fx).await {
+        match process_one(dcfc, (tm, pool), &key, s, &cfg, mode, fx).await {
             Ok(o) => {
                 let outcome = match &o {
                     Outcome::Suggested(Status::Auto) => {
@@ -380,7 +382,7 @@ pub async fn run_background(st: crate::AppState) {
     tokio::time::sleep(Duration::from_secs(30)).await;
     loop {
         let cfg = DcfcSettings::load(&st.kv).await;
-        if cfg.enabled && resolve_key(&st.cfg, &st.secrets).is_some() && st.db.is_some() {
+        if cfg.enabled && resolve_key(&st.cfg, &st.secrets).is_some() && st.db().is_some() {
             let now = Utc::now();
             let today = (now.year(), now.ordinal());
             let retry = now.hour() == RETRY_HOUR_UTC

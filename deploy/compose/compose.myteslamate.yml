@@ -1,0 +1,23 @@
+# Data-source overlay: no TeslaMate of your own; MyTeslaMate (or a self-hosted TeslaMateApi) is set
+# up IN THE APP. Guide: docs/MYTESLAMATE.md
+#
+# Aperture starts without a data source and shows "Where is your TeslaMate?". After you test and save
+# your MyTeslaMate "TeslaMate API" endpoint there, it keeps its own copy of your data in `aperture-db`
+# (compose.yml) and switches over without a restart. The password is stored encrypted in
+# state/secrets.age (the master key from compose.yml is required).
+#
+#   docker compose -f compose.yml -f compose.myteslamate.yml -f compose.tailscale.yml up -d
+#
+# Still on the server: in allowlist.toml uncomment your exact instance host
+# ("your-instance.api.myteslamate.com"); the egress proxy accepts no wildcard for it. A self-hosted
+# TeslaMateApi on aperture_internal needs no allowlist entry (internal traffic).
+#
+# Prefer environment variables over the app? Use compose.mirror.yml instead (env wins over the app).
+
+services:
+  aperture:
+    environment:
+      # No TeslaMate database or MQTT broker (empty = unset).
+      DATABASE_HOST: ""
+      DATABASE_PASS: ""
+      MQTT_HOST: ""

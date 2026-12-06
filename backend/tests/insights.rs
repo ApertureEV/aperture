@@ -105,7 +105,7 @@ async fn battery_health_endpoint() {
     assert_eq!(b["points"].as_array().unwrap().len(), 13);
     assert_eq!(b["months"][0]["month"], "2026-01-01T00:00:00Z");
     // the service function is callable without HTTP
-    let direct = insights::battery_health(&pool, 1).await.unwrap();
+    let direct = insights::battery_health(&pool, Some(&aperture::appdb::AppDb::shared(pool.clone())), 1).await.unwrap();
     assert_eq!(direct.health_pct, Some(96.0));
     let (s, _) = call(&app, Method::GET, "/api/v1/cars/99/insights/battery", None).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
@@ -227,7 +227,7 @@ async fn recap_and_savings() {
     let (s, _) = call(&app, Method::PUT, "/api/v1/insights/settings", Some(json!({"trip_gap_hours": 100}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 
-    let direct = insights::recap(&_pool, &KvStore::memory_only(), 1, Period::Month { year: 2026, month: 11 }, &InsightSettings::default()).await.unwrap();
+    let direct = insights::recap(&_pool, Some(&aperture::appdb::AppDb::shared(_pool.clone())), &KvStore::memory_only(), 1, Period::Month { year: 2026, month: 11 }, &InsightSettings::default()).await.unwrap();
     assert_eq!(direct.drives, 5);
 }
 

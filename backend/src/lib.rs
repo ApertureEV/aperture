@@ -11,6 +11,7 @@ macro_rules! sqlf {
 
 pub mod ai;
 pub mod api;
+pub mod appdb;
 pub mod auth;
 pub mod cf_access;
 pub mod config;
@@ -27,7 +28,9 @@ pub mod geo;
 pub mod hardening;
 pub mod heatmap;
 pub mod insights;
+pub mod mirror;
 pub mod mqtt;
+pub mod networks;
 pub mod notify;
 pub mod parking;
 pub mod proxy_auth;

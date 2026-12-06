@@ -1,7 +1,7 @@
 # Access overlay: Tailscale. Use with compose.yml:
 #   docker compose -f compose.yml -f compose.tailscale.yml up -d
 #
-#   tailnet ──HTTPS──▶ aperture-ts (tailscale serve) ──HTTP──▶ aperture:8080 on aperture_internal
+#   tailnet ──HTTPS──▶ aperture-ts (tailscale serve) ──HTTP──▶ aperture-app:8080 on aperture_internal
 #
 # Reachable only from your tailnet at https://aperture.<your-tailnet>.ts.net. No host ports.
 # Aperture accepts the Tailscale-User-Login header ONLY from the sidecar's fixed address below
@@ -21,7 +21,7 @@ services:
       TS_USERSPACE: "false"
     volumes:
       - aperture-ts-state:/var/lib/tailscale
-      - ./serve.json:/config/serve.json:ro         # proxies to http://aperture:8080
+      - ./serve.json:/config/serve.json:ro         # proxies to http://aperture-app:8080
     devices:
       - /dev/net/tun:/dev/net/tun
     cap_add: [NET_ADMIN]                           # kernel networking for the tailnet interface

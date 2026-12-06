@@ -158,7 +158,7 @@ async fn car_pool(st: &AppState, id: i64) -> ApiResult<&sqlx::PgPool> {
 #[utoipa::path(get, path = "/api/v1/cars/{id}/insights/battery", tag = "insights", params(("id" = i64, Path, minimum = 1, description = "Car id")), responses((status = 200, description = "Battery health", body = BatteryHealth)))]
 pub async fn battery(State(st): State<AppState>, Id(car): Id) -> ApiResult<Json<BatteryHealth>> {
     let pool = car_pool(&st, car).await?;
-    Ok(Json(insights::battery_health(pool, car).await?))
+    Ok(Json(insights::battery_health(pool, st.app_db.as_ref(), car).await?))
 }
 
 /// Vampire drain while parked.
@@ -183,7 +183,7 @@ pub async fn savings(State(st): State<AppState>, Id(car): Id, ApiQuery(q): ApiQu
     let w = q.window();
     let pool = car_pool(&st, car).await?;
     let s = InsightSettings::load(&st.kv).await;
-    Ok(Json(insights::savings(pool, &st.kv, car, w, &s).await?))
+    Ok(Json(insights::savings(pool, st.app_db.as_ref(), &st.kv, car, w, &s).await?))
 }
 
 /// Exactly one of `year` or `month`.
@@ -207,7 +207,7 @@ pub async fn recap(State(st): State<AppState>, Id(car): Id, ApiQuery(q): ApiQuer
     let period = Period::parse(q.year.as_deref(), q.month.as_deref()).map_err(AppError::bad_request)?;
     let pool = car_pool(&st, car).await?;
     let s = InsightSettings::load(&st.kv).await;
-    Ok(Json(insights::recap(pool, &st.kv, car, period, &s).await?))
+    Ok(Json(insights::recap(pool, st.app_db.as_ref(), &st.kv, car, period, &s).await?))
 }
 
 /// Trips (drives joined into journeys).

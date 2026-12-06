@@ -9,6 +9,11 @@
 # Access is Tailscale only: Aperture shares the sidecar's network namespace and listens on
 # 127.0.0.1, so `tailscale serve` is the only way in. No host ports are published.
 #
+# Aperture's own data lives in `aperture-db`, its own Postgres on an internal network, never in
+# TeslaMate's database (docs/API.md "Aperture's database"). Back up both.
+#   mkdir -p secrets && openssl rand -hex 32 > secrets/aperture_db_password
+#   sudo chown 999:65532 secrets/aperture_db_password && chmod 440 secrets/aperture_db_password
+#
 #   docker compose up -d        (in this folder, with .env filled in)
 
 name: aperture-basic
@@ -39,6 +44,37 @@ services:
       start_period: 20s
     networks:
       teslamate: {}                                # reaches database / mosquitto (and the internet)
+      aperture_basic_db: {}                        # reaches aperture-db (internal only)
+
+  aperture-db:
+    # Pin a version you have tested, ideally by digest: postgres:19-trixie@sha256:<digest>
+    image: ${APERTURE_DB_IMAGE:-postgres:19-trixie}
+    restart: unless-stopped
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    shm_size: 128m
+    mem_limit: 512m
+    pids_limit: 128
+    tmpfs:
+      - /var/run/postgresql
+      - /tmp
+    environment:
+      POSTGRES_USER: aperture
+      POSTGRES_DB: aperture
+      POSTGRES_PASSWORD_FILE: /run/secrets/aperture_db_password
+    secrets: [aperture_db_password]
+    volumes:
+      - aperture-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "aperture", "-d", "aperture", "-h", "127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks:
+      aperture_basic_db: {}                        # and nothing else: no internet, no host port
 
   aperture:
     # Digest pinning: ghcr.io/apertureev/aperture:0.1.0@sha256:<digest from the release notes>
@@ -48,16 +84,25 @@ services:
     depends_on:
       aperture-ts:
         condition: service_started
+      aperture-db:
+        condition: service_healthy
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     user: "65532:65532"
     pids_limit: 256
     environment:
+      # Aperture's own database (copied over automatically from an older install that kept its
+      # data in TeslaMate's database).
+      APERTURE_DB_HOST: aperture-db
+      APERTURE_DB_NAME: aperture
+      APERTURE_DB_USER: aperture
+      APERTURE_DB_PASS_FILE: /run/secrets/aperture_db_password
       DATABASE_HOST: ${TESLAMATE_DB_HOST:-database}
       DATABASE_NAME: ${TESLAMATE_DB_NAME:-teslamate}
       DATABASE_USER: aperture                      # least-privilege role: ../sql/aperture-role.sql
-      DATABASE_PASS: ${APERTURE_DB_PASS:?set APERTURE_DB_PASS in .env}
+      # The role's password. TESLAMATE_DB_PASS in .env; older .env files call it APERTURE_DB_PASS.
+      DATABASE_PASS: ${TESLAMATE_DB_PASS:-${APERTURE_DB_PASS:?set TESLAMATE_DB_PASS in .env}}
       MQTT_HOST: ${TESLAMATE_MQTT_HOST:-mosquitto}
       APERTURE_BIND: 127.0.0.1:8080                # loopback: only tailscale serve can reach it
       APERTURE_AUTH: tailscale
@@ -68,7 +113,7 @@ services:
       TESLAMATEAPI_URL: ${TESLAMATEAPI_URL:-}
       TESLAMATEAPI_TOKEN: ${TESLAMATEAPI_TOKEN:-}
     # Master key for encryption at rest (docs/SECRETS.md): /run/secrets/aperture_master_key.
-    secrets: [aperture_master_key]
+    secrets: [aperture_master_key, aperture_db_password]
     volumes:
       # Holds secrets.age (keys entered in Settings, encrypted):  mkdir -p state && sudo chown 65532:65532 state
       - ./state:/data/state
@@ -76,15 +121,20 @@ services:
 
 volumes:
   aperture-ts-state:
+  aperture-db:
 
 secrets:
   # mkdir -p secrets && docker run --rm ghcr.io/apertureev/aperture keygen > secrets/master.key
   # chmod 600 secrets/master.key && sudo chown 65532:65532 secrets/master.key
   aperture_master_key:
     file: ./secrets/master.key
+  aperture_db_password:
+    file: ./secrets/aperture_db_password
 
 networks:
   # TeslaMate's compose network (`docker network ls`; usually <teslamate-folder>_default).
   teslamate:
     external: true
     name: ${TESLAMATE_NETWORK:-teslamate_default}
+  aperture_basic_db:
+    internal: true                                 # aperture-db: no gateway, no internet

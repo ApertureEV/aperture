@@ -4,6 +4,11 @@
 -- 20260718160000_increase_geofence_cost_precision; enums follow
 -- 20200528163852_cost_by_minute, 20200528173223_rename_unit_enums and
 -- 20261014120000_rename_range_enum_to_preferred_range.
+-- Indexes and constraints mirror TeslaMate's (named as Ecto names them), so the
+-- rules TeslaMate enforces (unique cars.settings_id, one open state per car,
+-- positive_duration on states/updates, positive_charger_phases) hold here too.
+-- The teslamate-compat CI job (.github/workflows/teslamate-compat.yml) diffs the
+-- columns and enums below against a database migrated by the real TeslaMate image.
 -- Test fixture only: never run this against a real TeslaMate database.
 
 CREATE EXTENSION IF NOT EXISTS cube WITH SCHEMA public;
@@ -55,15 +60,16 @@ CREATE TABLE cars (
     inserted_at timestamp(0) without time zone NOT NULL,
     updated_at timestamp(0) without time zone NOT NULL,
     vin text NOT NULL UNIQUE,
-    name varchar(255),
-    trim_badging varchar(255),
+    name text,
+    trim_badging text,
     settings_id bigint NOT NULL REFERENCES car_settings(id) ON DELETE CASCADE,
-    exterior_color varchar(255),
-    spoiler_type varchar(255),
-    wheel_type varchar(255),
+    exterior_color text,
+    spoiler_type text,
+    wheel_type text,
     display_priority smallint NOT NULL DEFAULT 1,
     marketing_name varchar(255)
 );
+CREATE UNIQUE INDEX cars_settings_id_index ON cars (settings_id);
 
 CREATE TABLE addresses (
     id serial PRIMARY KEY,
@@ -100,7 +106,6 @@ CREATE TABLE geofences (
     session_fee numeric(14,2),
     billing_type billing_type NOT NULL DEFAULT 'per_kwh'
 );
-CREATE INDEX geofences_earth_box_index ON geofences ((earth_box(ll_to_earth(latitude::float8, longitude::float8), radius::float8)));
 
 CREATE TABLE positions (
     id serial PRIMARY KEY,
@@ -134,8 +139,15 @@ CREATE TABLE positions (
     tpms_pressure_rl numeric(4,1),
     tpms_pressure_rr numeric(4,1)
 );
-CREATE INDEX positions_car_id_date_index ON positions (car_id, date);
-CREATE INDEX positions_drive_id_date_index ON positions (drive_id, date);
+CREATE INDEX positions_car_id_index ON positions (car_id);
+-- 20260411070212_improve_brin_indexes_on_positions
+CREATE INDEX positions_date_timestamp_minmax_multi_ops_index ON positions
+    USING brin (date timestamp_minmax_multi_ops) WITH (autosummarize = true, pages_per_range = 64);
+CREATE INDEX positions_drive_id_date_timestamp_minmax_multi_ops_index ON positions
+    USING brin (drive_id, date timestamp_minmax_multi_ops) WITH (autosummarize = true, pages_per_range = 64);
+-- 20240915193446_composite_index_with_predicate_to_position
+CREATE INDEX "positions_car_id_date__ideal_battery_range_km_IS_NOT_NULL_index" ON positions
+    (car_id, date, (ideal_battery_range_km IS NOT NULL)) WHERE ideal_battery_range_km IS NOT NULL;
 
 CREATE TABLE drives (
     id serial PRIMARY KEY,
@@ -164,8 +176,14 @@ CREATE TABLE drives (
     ascent smallint,
     descent smallint
 );
-CREATE INDEX drives_car_id_index ON drives (car_id);
-CREATE INDEX drives_start_date_index ON drives (start_date);
+-- drives was created as trips (renamed in 20190812191616); its first indexes keep that name.
+CREATE INDEX trips_car_id_index ON drives (car_id);
+CREATE INDEX trips_start_address_id_index ON drives (start_address_id);
+CREATE INDEX trips_end_address_id_index ON drives (end_address_id);
+CREATE INDEX drives_start_position_id_index ON drives (start_position_id);
+CREATE INDEX drives_end_position_id_index ON drives (end_position_id);
+CREATE INDEX drives_start_geofence_id_index ON drives (start_geofence_id);
+CREATE INDEX drives_end_geofence_id_index ON drives (end_geofence_id);
 ALTER TABLE positions ADD CONSTRAINT positions_drive_id_fkey
     FOREIGN KEY (drive_id) REFERENCES drives(id) ON DELETE SET NULL;
 
@@ -190,6 +208,8 @@ CREATE TABLE charging_processes (
     cost numeric(14,2)
 );
 CREATE INDEX charging_processes_car_id_index ON charging_processes (car_id);
+CREATE INDEX charging_processes_position_id_index ON charging_processes (position_id);
+CREATE INDEX charging_processes_address_id_index ON charging_processes (address_id);
 
 CREATE TABLE charges (
     id serial PRIMARY KEY,
@@ -198,7 +218,7 @@ CREATE TABLE charges (
     battery_level smallint,
     charge_energy_added numeric(8,2) NOT NULL,
     charger_actual_current smallint,
-    charger_phases smallint CHECK (charger_phases > 0),
+    charger_phases smallint CONSTRAINT positive_charger_phases CHECK (charger_phases > 0),
     charger_pilot_current smallint,
     charger_power smallint NOT NULL,
     charger_voltage smallint,
@@ -215,23 +235,31 @@ CREATE TABLE charges (
     rated_battery_range_km numeric(6,2),
     usable_battery_level smallint
 );
-CREATE INDEX charges_charging_process_id_date_index ON charges (charging_process_id, date);
+CREATE INDEX charges_charging_process_id_index ON charges (charging_process_id);
+CREATE INDEX charges_date_index ON charges (date);
 
 CREATE TABLE states (
     id serial PRIMARY KEY,
     state states_status NOT NULL,
     start_date timestamp without time zone NOT NULL,
     end_date timestamp without time zone,
-    car_id smallint NOT NULL REFERENCES cars(id) ON DELETE CASCADE
+    car_id smallint NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+    CONSTRAINT positive_duration CHECK (end_date >= start_date)
 );
+CREATE INDEX states_car_id_index ON states (car_id);
+-- 20190821143938_add_constraints: at most one open state per car.
+CREATE UNIQUE INDEX "states_car_id__end_date_IS_NULL_index" ON states (car_id, (end_date IS NULL))
+    WHERE end_date IS NULL;
 
 CREATE TABLE updates (
     id serial PRIMARY KEY,
     start_date timestamp without time zone NOT NULL,
     end_date timestamp without time zone,
     version varchar(255),
-    car_id smallint NOT NULL REFERENCES cars(id) ON DELETE CASCADE
+    car_id smallint NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+    CONSTRAINT positive_duration CHECK (end_date >= start_date)
 );
+CREATE INDEX updates_car_id_index ON updates (car_id);
 
 -- TeslaMate keeps API tokens in schema `private` (20250924215353). Aperture
 -- must never read it; the fixture table stays empty.

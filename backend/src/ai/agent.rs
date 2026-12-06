@@ -135,7 +135,7 @@ pub async fn prepare(st: &AppState, input: ChatInput) -> Result<Prepared, AppErr
     if message.is_empty() || message.chars().count() > MAX_MESSAGE_CHARS {
         return Err(AppError::bad_request("message must be 1..4000 characters"));
     }
-    let pool = st.pool()?;
+    let (tm, pool) = st.pools()?;
     if !st.ai.ensure_schema(pool, st.cfg.no_migrate).await {
         return Err(err(StatusCode::SERVICE_UNAVAILABLE, "ai_storage_unavailable", "AI tables are not available"));
     }
@@ -159,7 +159,7 @@ pub async fn prepare(st: &AppState, input: ChatInput) -> Result<Prepared, AppErr
     };
     let car = match input.car_id.or(conv_car) {
         Some(c) => Some(c),
-        None => crate::db::cars::list(pool).await.ok().and_then(|v| v.first().map(|c| c.id)),
+        None => crate::db::cars::list(tm).await.ok().and_then(|v| v.first().map(|c| c.id)),
     };
     let timezone = input.timezone.filter(|t| t.parse::<chrono_tz::Tz>().is_ok());
     Ok(Prepared { conversation_id, turn_id: random_id("turn", 9), message, history, key, settings, car, timezone })
@@ -179,7 +179,7 @@ async fn context_block(st: &AppState, car: Option<i64>, tz: Option<&str>, privac
             l.weekday()
         ));
     }
-    if let Some(pool) = &st.db {
+    if let Some(pool) = st.db() {
         let units = crate::db::teslamate_settings(pool).await.unwrap_or_default();
         lines.push(format!(
             "User's units: distance {}, temperature °{}. App currency: {currency}.",
@@ -246,7 +246,7 @@ fn send(tx: &UnboundedSender<ChatEvent>, e: ChatEvent) {
 }
 
 async fn fail(st: &AppState, p: &Prepared, tx: &UnboundedSender<ChatEvent>, code: &str, message: String) {
-    if let Some(pool) = &st.db
+    if let Some(pool) = &st.app_db
         && let Err(e) = super::history::History::of(st, pool).delete_turn(&p.conversation_id, &p.turn_id).await
     {
         tracing::warn!(error = %e, "could not discard the failed AI turn");
@@ -256,7 +256,7 @@ async fn fail(st: &AppState, p: &Prepared, tx: &UnboundedSender<ChatEvent>, code
 
 /// Runs one user message to completion, streaming events into `tx`.
 pub async fn run(st: AppState, p: Prepared, tx: UnboundedSender<ChatEvent>) {
-    let Some(pool) = st.db.clone() else { return };
+    let Some(pool) = st.app_db.clone() else { return };
     let privacy = Privacy { precise: p.settings.share_precise_locations };
     let currency = AppSettings::load(&st.kv).await.currency;
     let ctx = ToolCtx {

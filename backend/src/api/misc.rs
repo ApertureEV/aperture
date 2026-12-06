@@ -19,6 +19,9 @@ pub struct Health {
     db: bool,
     mqtt: bool,
     teslamate_schema_version: Option<String>,
+    teslamate_schema: crate::db::schema_check::SchemaStatus,
+    /// Where TeslaMate data comes from (docs/API.md "Data source: TeslaMateApi mirror").
+    source: crate::mirror::DataSource,
     version: &'static str,
     #[schema(value_type = super::openapi::EgressStatusSchema)]
     egress: crate::egress::EgressStatus,
@@ -29,7 +32,7 @@ pub struct Health {
 /// Liveness and dependency status (no auth).
 #[utoipa::path(get, path = "/api/v1/health", tag = "system", responses((status = 200, description = "Health", body = Health)))]
 pub async fn health(State(st): State<AppState>) -> Json<Health> {
-    let (db_ok, schema) = match &st.db {
+    let (db_ok, schema) = match st.db() {
         Some(pool) => {
             let q = async {
                 sqlx::query_scalar::<_, Option<String>>("SELECT max(version)::text FROM schema_migrations")
@@ -58,6 +61,8 @@ pub async fn health(State(st): State<AppState>) -> Json<Health> {
         db: db_ok,
         mqtt,
         teslamate_schema_version: schema,
+        teslamate_schema: st.schema.report().await.status,
+        source: st.mirror.data_source(),
         version: env!("CARGO_PKG_VERSION"),
         egress: crate::egress::status(&st),
     })
@@ -75,10 +80,12 @@ pub struct Settings {
     car_commands: Vec<&'static str>,
     /// View-only mode is on (Settings or APERTURE_VIEW_ONLY): the UI shows no edit controls.
     view_only: bool,
+    /// TeslaMate schema check (docs/API.md "TeslaMate schema check").
+    teslamate_schema: crate::db::schema_check::SchemaReport,
 }
 
 async fn settings(st: &AppState) -> Settings {
-    let teslamate = match &st.db {
+    let teslamate = match st.db() {
         Some(pool) => db::teslamate_settings(pool).await.unwrap_or_else(|e| {
             tracing::warn!(error = %e, "could not read TeslaMate settings; using defaults");
             TeslaMateSettings::default()
@@ -93,6 +100,7 @@ async fn settings(st: &AppState) -> Settings {
         car_control_reason: cc.reason,
         car_commands: cc.commands,
         view_only: crate::ultra_secure::view_only_active(&st.cfg, &st.kv).await,
+        teslamate_schema: st.schema.report().await,
     }
 }
 

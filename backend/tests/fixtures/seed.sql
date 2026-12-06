@@ -2,10 +2,15 @@
 -- up: car "Demo" with an all-zero VIN, public San Francisco landmarks as
 -- places, no tokens. Load after schema.sql.
 
+-- Also loads on top of a schema migrated by the real TeslaMate image
+-- (scripts/test-db.sh seed-only): migrations already exist there, and
+-- TeslaMate's first migration inserts a settings row, which is replaced.
 INSERT INTO schema_migrations (version, inserted_at) VALUES
   (20261014120000, '2026-10-20 10:00:00'),
-  (20261102130000, '2026-11-05 10:00:00');
+  (20261102130000, '2026-11-05 10:00:00')
+ON CONFLICT (version) DO NOTHING;
 
+DELETE FROM settings;
 INSERT INTO settings (inserted_at, updated_at, unit_of_length, unit_of_temperature, preferred_range, language)
 VALUES ('2026-01-01 00:00:00', '2026-01-01 00:00:00', 'km', 'C', 'rated', 'en');
 

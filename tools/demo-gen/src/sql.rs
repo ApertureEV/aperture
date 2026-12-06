@@ -183,7 +183,9 @@ pub fn write(s: &Sim, src: &Sources, w: &mut dyn Write) -> std::io::Result<()> {
     writeln!(o, "COPY charges (id, date, battery_heater_on, battery_level, charge_energy_added, charger_actual_current, charger_phases, charger_pilot_current, charger_power, charger_voltage, fast_charger_present, conn_charge_cable, fast_charger_brand, fast_charger_type, ideal_battery_range_km, not_enough_power_to_heat, outside_temp, charging_process_id, battery_heater, battery_heater_no_power, rated_battery_range_km, usable_battery_level) FROM stdin;").unwrap();
     let mut cid = 0;
     for c in &s.charges {
-        let dc = c.site == ChargeSite::Supercharger;
+        // Superchargers report brand/type "Tesla"; other DC through the CCS adapter: brand NULL, type "CCS"
+        let dc = c.site.is_dc();
+        let tesla = c.site == ChargeSite::Supercharger;
         for x in &s.csamples[c.samples.0..c.samples.1] {
             cid += 1;
             writeln!(
@@ -199,8 +201,8 @@ pub fn write(s: &Sim, src: &Sources, w: &mut dyn Write) -> std::io::Result<()> {
                 x.voltage,
                 b(dc),
                 if dc { "IEC" } else { "SAE" },
-                if dc { "Tesla" } else { "\\N" },
-                if dc { "Tesla" } else { "<invalid>" },
+                if tesla { "Tesla" } else { "\\N" },
+                if tesla { "Tesla" } else if dc { "CCS" } else { "<invalid>" },
                 x.ideal,
                 x.outside,
                 c.id,

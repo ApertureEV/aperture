@@ -19,6 +19,7 @@ pub mod settings;
 pub mod specs;
 pub mod vin;
 
+use crate::appdb::AppDb;
 use chrono::{DateTime, Datelike, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -280,19 +281,19 @@ fn max_year() -> i32 {
 }
 
 /// Cached NHTSA decode for a VIN, if the cache table exists and has one.
-async fn cached_decode(pool: &PgPool, vin: &str) -> Option<(VpicData, DateTime<Utc>)> {
-    nhtsa::cached_decode(pool, vin).await.ok().flatten()
+async fn cached_decode(app: Option<&AppDb>, vin: &str) -> Option<(VpicData, DateTime<Utc>)> {
+    nhtsa::cached_decode(app?, vin).await.ok().flatten()
 }
 
 /// **Service API.** The vehicle profile of a car, offline (no network): the VIN decode, the
 /// matched spec row, wheels, chemistry and a cached NHTSA decode when one exists.
-/// `Ok(None)` when the car does not exist.
-pub async fn profile(pool: &PgPool, car_id: i64) -> Result<Option<VehicleProfile>, sqlx::Error> {
+/// `Ok(None)` when the car does not exist. `app`: Aperture's database (the NHTSA cache).
+pub async fn profile(pool: &PgPool, app: Option<&AppDb>, car_id: i64) -> Result<Option<VehicleProfile>, sqlx::Error> {
     let Some(car) = load_car(pool, car_id).await? else {
         return Ok(None);
     };
     let cached = match car.vin.as_deref() {
-        Some(v) if vin::valid_format(&vin::normalize(v)) => cached_decode(pool, v).await,
+        Some(v) if vin::valid_format(&vin::normalize(v)) => cached_decode(app, v).await,
         _ => None,
     };
     Ok(Some(build_profile(&car, cached, max_year())))
@@ -318,14 +319,15 @@ impl Vehicle {
     }
 
     /// Creates the NHTSA cache tables once (unless `no_migrate`). Returns whether they are usable.
-    pub async fn ensure_schema(&self, pool: &PgPool, no_migrate: bool) -> bool {
+    pub async fn ensure_schema(&self, app: &AppDb, no_migrate: bool) -> bool {
+        let pool = app.pg();
         *self
             .schema
             .get_or_init(|| async {
                 if no_migrate {
                     return sqlx::query("SELECT 1 FROM aperture.vehicle_recalls LIMIT 1").execute(pool).await.is_ok();
                 }
-                match nhtsa::ensure_schema(pool).await {
+                match nhtsa::ensure_schema(app).await {
                     Ok(()) => true,
                     Err(e) => {
                         tracing::warn!(error = %e, "could not create vehicle cache tables; NHTSA results are not cached");
@@ -363,7 +365,7 @@ pub struct VehicleReport {
 }
 
 /// Fetches and caches the NHTSA decode when enabled and not cached yet. Returns the error text.
-async fn ensure_nhtsa_decode(st: &AppState, pool: &PgPool, car: &CarRow, s: &VehicleSettings) -> Option<String> {
+async fn ensure_nhtsa_decode(st: &AppState, car: &CarRow, s: &VehicleSettings) -> Option<String> {
     if !s.nhtsa_vin_decode {
         return None;
     }
@@ -371,13 +373,18 @@ async fn ensure_nhtsa_decode(st: &AppState, pool: &PgPool, car: &CarRow, s: &Veh
     if !vin::valid_format(&v) {
         return Some("the VIN is not valid".into());
     }
-    let cache = st.vehicle.ensure_schema(pool, st.cfg.no_migrate).await;
-    if cache && cached_decode(pool, &v).await.is_some() {
+    let app = match st.app_db.as_ref() {
+        Some(a) if st.vehicle.ensure_schema(a, st.cfg.no_migrate).await => Some(a),
+        _ => None,
+    };
+    if cached_decode(app, &v).await.is_some() {
         return None;
     }
     match st.vehicle.nhtsa.decode_vin(&v).await {
         Ok(d) => {
-            if cache && let Err(e) = nhtsa::store_decode(pool, &v, &d).await {
+            if let Some(app) = app
+                && let Err(e) = nhtsa::store_decode(app, &v, &d).await
+            {
                 tracing::warn!(error = %e, car_id = car.id, "could not cache the NHTSA decode");
             }
             None
@@ -396,8 +403,8 @@ pub async fn report(st: &AppState, pool: &PgPool, car_id: i64, allow_fetch: bool
         return Ok(None);
     };
     let settings = VehicleSettings::load_synced(&st.kv).await;
-    let nhtsa_error = if allow_fetch { ensure_nhtsa_decode(st, pool, &car, &settings).await } else { None };
-    let Some(profile) = profile(pool, car_id).await? else {
+    let nhtsa_error = if allow_fetch { ensure_nhtsa_decode(st, &car, &settings).await } else { None };
+    let Some(profile) = profile(pool, st.app_db.as_ref(), car_id).await? else {
         return Ok(None);
     };
     let spec = profile.spec.clone();
@@ -458,7 +465,7 @@ pub struct RecallList {
 
 /// Recalls for the car's model + year (no VIN is sent). Off → empty list.
 pub async fn recalls(st: &AppState, pool: &PgPool, car_id: i64) -> Result<Option<RecallList>, sqlx::Error> {
-    let Some(p) = profile(pool, car_id).await? else {
+    let Some(p) = profile(pool, st.app_db.as_ref(), car_id).await? else {
         return Ok(None);
     };
     let settings = VehicleSettings::load_synced(&st.kv).await;
@@ -479,8 +486,14 @@ pub async fn recalls(st: &AppState, pool: &PgPool, car_id: i64) -> Result<Option
         out.error = Some("the model or model year is unknown".into());
         return Ok(Some(out));
     };
-    let cache = st.vehicle.ensure_schema(pool, st.cfg.no_migrate).await;
-    let cached = if cache { nhtsa::cached_recalls(pool, model, year).await.ok().flatten() } else { None };
+    let app = match st.app_db.as_ref() {
+        Some(a) if st.vehicle.ensure_schema(a, st.cfg.no_migrate).await => Some(a),
+        _ => None,
+    };
+    let cached = match app {
+        Some(a) => nhtsa::cached_recalls(a, model, year).await.ok().flatten(),
+        None => None,
+    };
     if let Some((items, at)) = &cached
         && Utc::now() - *at < chrono::Duration::hours(nhtsa::RECALLS_TTL_HOURS)
     {
@@ -490,7 +503,10 @@ pub async fn recalls(st: &AppState, pool: &PgPool, car_id: i64) -> Result<Option
     }
     match st.vehicle.nhtsa.recalls(model, year).await {
         Ok(items) => {
-            let at = if cache { nhtsa::store_recalls(pool, model, year, &items).await.ok() } else { None };
+            let at = match app {
+                Some(a) => nhtsa::store_recalls(a, model, year, &items).await.ok(),
+                None => None,
+            };
             out.fetched_at = Some(Ts(at.unwrap_or_else(Utc::now)));
             out.items = items;
         }

@@ -38,6 +38,11 @@ pub struct ChargeSummary {
     pub price_suggestion: Option<crate::dcfc::store::SuggestionBrief>,
     /// The Tesla-billed session matched to this charge (Tesla Fleet connection), if any.
     pub tesla_bill: Option<Box<crate::fleet::store::BillBrief>>,
+    /// TeslaMate's `fast_charger_type` (most common of the session's samples); used for classification only.
+    #[serde(skip)]
+    pub fast_charger_type: Option<String>,
+    /// The charging network (see `crate::networks`); null only when `kind` is null and nothing identifies it.
+    pub network: Option<crate::networks::NetworkRef>,
 }
 
 /// `[unix_ms, battery_level, charger_power_kw, charger_voltage, charger_actual_current, outside_temp]`
@@ -90,8 +95,8 @@ fn select_sql(rk: RangeKind) -> String {
          LEFT JOIN LATERAL ( \
            SELECT count(*) AS n, bool_or(ch.fast_charger_present) AS fc_present, \
                   max(ch.charger_phases) AS phases, \
-                  mode() WITHIN GROUP (ORDER BY ch.fast_charger_brand) AS brand, \
-                  mode() WITHIN GROUP (ORDER BY ch.fast_charger_type) AS ftype, \
+                  mode() WITHIN GROUP (ORDER BY NULLIF(ch.fast_charger_brand, '<invalid>')) AS brand, \
+                  mode() WITHIN GROUP (ORDER BY NULLIF(ch.fast_charger_type, '<invalid>')) AS ftype, \
                   max(ch.charger_power)::float8 AS power_max \
            FROM charges ch WHERE ch.charging_process_id = cp.id AND ch.charger_power > 0 \
          ) agg ON true \
@@ -185,14 +190,24 @@ fn read(row: &PgRow) -> Result<(ChargeSummary, NaiveDateTime, ChargeCostInfo), s
             cost_source,
             price_suggestion: None,
             tesla_bill: None,
+            fast_charger_type: ftype.clone(),
+            network: None,
         },
         start,
         ChargeCostInfo { fast_charger_type: ftype, free_supercharging: free },
     ))
+    .map(|(mut c, start, info)| {
+        // Best effort before annotation (rules 2/4/5); `dcfc::store::annotate` classifies again.
+        c.network = crate::networks::classify(&c);
+        (c, start, info)
+    })
 }
 
+/// `app`: Aperture's database, for the cost source / price suggestion / Tesla bill annotations
+/// (read separately and merged by charge id; none without it).
 pub async fn list(
     pool: &PgPool,
+    app: Option<&crate::appdb::AppDb>,
     rk: RangeKind,
     f: &ChargeFilter,
     limit: i64,
@@ -213,7 +228,9 @@ pub async fn list(
         items.push(c);
     }
     let next_cursor = if rows.len() as i64 > limit { last } else { None };
-    crate::dcfc::store::annotate(pool, &mut items).await;
+    if let Some(app) = app {
+        crate::dcfc::store::annotate(app, &mut items).await;
+    }
     Ok(Page { items, next_cursor })
 }
 
@@ -233,15 +250,18 @@ pub async fn all(pool: &PgPool, rk: RangeKind, f: &ChargeFilter) -> Result<Vec<C
     Ok(all_with_cost_info(pool, rk, f).await?.into_iter().map(|x| x.0).collect())
 }
 
-pub async fn get(pool: &PgPool, rk: RangeKind, id: i64) -> Result<Option<ChargeSummary>, sqlx::Error> {
+/// One session, annotated like [`list`] when `app` is given.
+pub async fn get(pool: &PgPool, app: Option<&crate::appdb::AppDb>, rk: RangeKind, id: i64) -> Result<Option<ChargeSummary>, sqlx::Error> {
     let f = ChargeFilter { charge_id: Some(id), ..Default::default() };
     let mut one: Vec<ChargeSummary> = all(pool, rk, &f).await?.into_iter().take(1).collect();
-    crate::dcfc::store::annotate(pool, &mut one).await;
+    if let Some(app) = app {
+        crate::dcfc::store::annotate(app, &mut one).await;
+    }
     Ok(one.into_iter().next())
 }
 
-pub async fn last(pool: &PgPool, rk: RangeKind, car_id: i64) -> Result<Option<ChargeSummary>, sqlx::Error> {
-    let page = list(pool, rk, &ChargeFilter { car_id: Some(car_id), ..Default::default() }, 1, None).await?;
+pub async fn last(pool: &PgPool, app: Option<&crate::appdb::AppDb>, rk: RangeKind, car_id: i64) -> Result<Option<ChargeSummary>, sqlx::Error> {
+    let page = list(pool, app, rk, &ChargeFilter { car_id: Some(car_id), ..Default::default() }, 1, None).await?;
     Ok(page.items.into_iter().next())
 }
 
@@ -268,6 +288,11 @@ pub async fn samples(pool: &PgPool, charge_id: i64) -> Result<Vec<ChargePoint>, 
         ));
     }
     Ok(downsample(&pts, MAX_SAMPLES))
+}
+
+/// Whether the session exists.
+pub async fn exists(pool: &PgPool, id: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM charging_processes WHERE id = $1)").bind(id).fetch_one(pool).await
 }
 
 /// Sets the cost of one session. Returns false if it does not exist.

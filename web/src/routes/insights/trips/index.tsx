@@ -38,7 +38,7 @@ function TripsPage() {
         </p>
         <PresetTabs value={preset} onChange={setPreset} />
       </div>
-      <section className="grid grid-cols-2 gap-5 lg:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
         <StatTile label="Trips" loading={q.isLoading} value={items?.length} format={(v) => num(v)} />
         <StatTile label="Distance" loading={q.isLoading} value={totalKm != null ? distance(totalKm, units.length) : null} format={(v) => num(v)} unit={distanceLabel(units.length)} />
         <StatTile label="Charging stops" loading={q.isLoading} value={stops} format={(v) => num(v)} />
@@ -76,7 +76,7 @@ function TripRow({ t, units }: { t: TripSummary; units: Units }) {
     <Link
       to="/insights/trips/$id"
       params={{ id: String(t.id) }}
-      className="flex items-center gap-4 rounded-xl bg-elev px-6 py-5 transition-colors duration-[250ms] hover:bg-elev-hover"
+      className="flex items-center gap-4 rounded-xl bg-elev p-tile transition-colors duration-[250ms] hover:bg-elev-hover"
     >
       <div className="min-w-0 flex-1">
         <div className="text-[13px] text-muted">

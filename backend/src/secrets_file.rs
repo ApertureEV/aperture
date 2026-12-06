@@ -52,9 +52,11 @@ pub const TESLA_REFRESH_TOKEN: &str = "APERTURE_TESLA_REFRESH_TOKEN";
 pub const TESLA_REFRESH_SEED: &str = "APERTURE_TESLA_REFRESH_SEED";
 /// The Tesla Fleet token variables (provider tokens).
 pub const FLEET_KEYS: [&str; 3] = [MYTESLAMATE_TOKEN, TESLEMETRY_TOKEN, TESLA_REFRESH_TOKEN];
+/// The MyTeslaMate / TeslaMateApi password or token of the mirror (saved by `PUT /api/v1/mirror/config`).
+pub const TMAPI_TOKEN: &str = "APERTURE_TMAPI_TOKEN";
 const KNOWN_KEYS: &[&str] = &[
     DCFC_API_KEY, EIA_API_KEY, NOTIFY_URL, NOTIFY_TOKEN, ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, LOCAL_AI_API_KEY,
-    MYTESLAMATE_TOKEN, TESLEMETRY_TOKEN, TESLA_REFRESH_TOKEN, TESLA_REFRESH_SEED,
+    MYTESLAMATE_TOKEN, TESLEMETRY_TOKEN, TESLA_REFRESH_TOKEN, TESLA_REFRESH_SEED, TMAPI_TOKEN,
 ];
 
 /// A secret string (`secrecy::SecretString`: zeroized on drop, never in `Debug`).
@@ -306,10 +308,20 @@ fn validate_seed(v: &str) -> Result<(), SecretsError> {
     if v.len() == 16 && v.chars().all(|c| c.is_ascii_hexdigit()) { Ok(()) } else { Err(SecretsError::Invalid("invalid seed")) }
 }
 
+/// The mirror's password/token: same rule as `config::TmapiConfig::parse` (≥ 8 characters, no
+/// whitespace or control characters), capped at 512.
+pub fn validate_tmapi_token(v: &str) -> Result<(), SecretsError> {
+    if !(8..=512).contains(&v.len()) || v.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(SecretsError::Invalid("the password/token looks invalid (8 to 512 characters, no spaces)"));
+    }
+    Ok(())
+}
+
 fn validate_known(key: &str, value: &str) -> Result<(), SecretsError> {
     match key {
         k if FLEET_KEYS.contains(&k) => validate_fleet_token(value),
         TESLA_REFRESH_SEED => validate_seed(value),
+        TMAPI_TOKEN => validate_tmapi_token(value),
         DCFC_API_KEY => validate_dcfc_key(value),
         EIA_API_KEY => validate_eia_key(value),
         NOTIFY_URL => validate_notify_url(value),

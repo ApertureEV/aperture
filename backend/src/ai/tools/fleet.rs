@@ -55,7 +55,7 @@ async fn list_charges(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolErr
         return Err(ToolError::Invalid("limit must be 1..100".into()));
     }
     let s = FleetSettings::load(&ctx.st.kv).await;
-    let pool = ctx.pool()?;
+    let pool = ctx.app_pool()?;
     let items = if ctx.st.fleet.ensure_schema(pool, ctx.st.cfg.no_migrate).await {
         store::list(pool, i.status.as_deref(), limit).await?
     } else {

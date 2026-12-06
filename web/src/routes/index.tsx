@@ -128,7 +128,7 @@ function Dashboard() {
       {/* Last 30 days */}
       <section>
         <SectionTitle eyebrow="Last 30 days" title="How you drove." />
-        <div className="grid grid-cols-2 gap-5 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
           <StatTile label="Distance" loading={summary.isLoading} value={summary.data ? distance(summary.data.last_30d.distance_km, units.length) : null} format={(v) => num(v)} unit={distanceLabel(units.length)} sub={summary.data ? `${summary.data.last_30d.drives} drives` : undefined} />
           <StatTile label="Energy added" loading={summary.isLoading} value={summary.data?.last_30d.energy_added_kwh} format={(v) => num(v)} unit="kWh" />
           <StatTile label="Charging cost" loading={summary.isLoading} value={summary.data?.last_30d.cost} format={(v) => money(v, units.currency, { digits: 0 })} sub={summary.data?.lifetime.cost != null ? `${money(summary.data.lifetime.cost, units.currency, { digits: 0 })} lifetime` : undefined} />

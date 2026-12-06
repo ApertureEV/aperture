@@ -277,8 +277,9 @@ async fn app_with(pool: &PgPool, base: &str, env: &[(&str, &str)]) -> TestApp {
     }
     let _key = (!m.contains_key("APERTURE_MASTER_KEY_FILE")).then(|| common::with_master_key(&mut m, dir.path()));
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
-    let kv = KvStore::init(Some(pool.clone()), false).await;
-    let st = AppState::new(cfg, Some(pool.clone()), Arc::new(LiveHub::new()), kv).with_ai_test_base_urls(base, base, base);
+    let own = common::app_db(pool).await;
+    let kv = KvStore::init(Some(own.clone()), false).await;
+    let st = AppState::with_app_db(cfg, Some(pool.clone()), Some(own), Arc::new(LiveHub::new()), kv).with_ai_test_base_urls(base, base, base);
     assert!(
         m.get("APERTURE_MASTER_KEY_FILE").is_some_and(|p| p.starts_with("/nonexistent")) || !dir.path().join("secrets.env").exists(),
         "the plaintext file is migrated and deleted"
@@ -315,6 +316,7 @@ fn kinds(ev: &[(String, Value)]) -> Vec<String> {
 }
 
 async fn reset(pool: &PgPool) {
+    let own = common::app_db(pool).await;
     for q in [
         "DELETE FROM aperture.ai_messages",
         "DELETE FROM aperture.ai_conversations",
@@ -325,7 +327,7 @@ async fn reset(pool: &PgPool) {
         "DELETE FROM aperture.cost_sources",
         "DELETE FROM aperture.settings WHERE key = 'ai' OR key LIKE 'departure:%' OR key LIKE 'smart_charge:%'",
     ] {
-        let _ = sqlx::query(q).execute(pool).await;
+        let _ = sqlx::query(q).execute(own.pg()).await;
     }
     sqlx::query("UPDATE charging_processes SET cost = NULL WHERE id = $1").bind(CHARGE as i32).execute(pool).await.unwrap();
 }
@@ -429,7 +431,7 @@ async fn settings_and_key_handling() {
     let (s, v, _) = call(&a.router, Method::PUT, "/api/v1/ai/settings", Some(json!({"local_url": "http://203.0.113.7:11434"}))).await;
     assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("egress_blocked")), "{v}");
     // the DB never stores a key
-    let stored: String = sqlx::query_scalar("SELECT value::text FROM aperture.settings WHERE key = 'ai'").fetch_one(&pool).await.unwrap();
+    let stored: String = sqlx::query_scalar("SELECT value::text FROM aperture.settings WHERE key = 'ai'").fetch_one(common::app_db(&pool).await.pg()).await.unwrap();
     assert!(!stored.contains("sk-"));
     // no key → 400 ai_not_configured, still no upstream call
     enable(&a, json!({"provider": "anthropic"})).await;
@@ -485,7 +487,7 @@ async fn openai_provider_tool_loop() {
     assert_eq!(kinds, ["user", "reasoning", "function_call", "function_call", "function_call_output", "function_call_output"]);
     assert_eq!(input[1]["encrypted_content"], "enc-1");
     assert_eq!(input[4]["call_id"], "call_a");
-    let (cr, priced): (i64, bool) = sqlx::query_as("SELECT sum(cache_read_tokens)::int8, bool_and(priced) FROM aperture.ai_usage WHERE provider = 'openai'").fetch_one(&pool).await.unwrap();
+    let (cr, priced): (i64, bool) = sqlx::query_as("SELECT sum(cache_read_tokens)::int8, bool_and(priced) FROM aperture.ai_usage WHERE provider = 'openai'").fetch_one(common::app_db(&pool).await.pg()).await.unwrap();
     assert_eq!((cr, priced), (5000, true));
     assert_key_not_logged();
 }
@@ -649,7 +651,7 @@ async fn loop_parallel_tools_request_shape_and_caching() {
     assert_eq!(results.last().unwrap()["cache_control"]["type"], "ephemeral", "second breakpoint on the last block");
 
     // usage recorded (cache reads visible), conversation stored and viewable
-    let (cr, n): (i64, i64) = sqlx::query_as("SELECT sum(cache_read_tokens)::int8, count(*)::int8 FROM aperture.ai_usage").fetch_one(&pool).await.unwrap();
+    let (cr, n): (i64, i64) = sqlx::query_as("SELECT sum(cache_read_tokens)::int8, count(*)::int8 FROM aperture.ai_usage").fetch_one(common::app_db(&pool).await.pg()).await.unwrap();
     assert_eq!((cr, n), (4000, 2));
     let conv_id = ev[0].1["conversation_id"].as_str().unwrap().to_string();
     let (s, d, _) = call(&a.router, Method::GET, &format!("/api/v1/ai/conversations/{conv_id}"), None).await;
@@ -716,7 +718,7 @@ async fn refusal_max_tokens_and_api_errors() {
     let (_, ev, _) = chat(&a.router, json!({"message": "something declined"})).await;
     let last = &ev.last().unwrap();
     assert_eq!((last.0.as_str(), last.1["code"].as_str()), ("error", Some("refusal")));
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.ai_messages").fetch_one(&pool).await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.ai_messages").fetch_one(common::app_db(&pool).await.pg()).await.unwrap();
     assert_eq!(n, 0, "refused turn not kept");
 
     // max_tokens in the middle of a tool call: discarded with an error
@@ -759,7 +761,7 @@ async fn refusal_max_tokens_and_api_errors() {
     let (_, ev, raw) = chat(&a.router, json!({"message": "hi"})).await;
     assert_eq!(ev.last().unwrap().1["code"], "ai_invalid_key");
     assert!(!raw.contains("wrongwrong"));
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.ai_messages WHERE role = 'user' AND display IS NOT NULL").fetch_one(&pool).await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.ai_messages WHERE role = 'user' AND display IS NOT NULL").fetch_one(common::app_db(&pool).await.pg()).await.unwrap();
     assert_eq!(n, 1, "only the max_tokens text turn was kept");
     assert_key_not_logged();
     let l = logs();
@@ -1024,6 +1026,7 @@ async fn location_redaction() {
         ("get_live_state", json!({"car_id": null})),
         ("get_heatmap_summary", json!({"car_id": null, "from": null, "to": null, "metric": null, "top_n": 25})),
         ("get_charge_stats", json!({"car_id": null, "from": null, "to": null, "bucket": null})),
+        ("get_charging_networks", json!({"car_id": null, "from": null, "to": null, "bucket": null})),
     ] {
         let v = reg.call(&coarse, tool, input.clone()).await.unwrap_or_else(|e| panic!("{tool}: {e:?}")).value;
         let text = v.to_string();
@@ -1094,7 +1097,7 @@ async fn mcp_token_auth_and_tool_list() {
     assert_eq!(s, StatusCode::CREATED, "{created}");
     let token = created["token"].as_str().unwrap().to_string();
     let cid = created["client"]["id"].as_str().unwrap().to_string();
-    let hash: String = sqlx::query_scalar("SELECT token_hash FROM aperture.mcp_clients WHERE id = $1").bind(&cid).fetch_one(&pool).await.unwrap();
+    let hash: String = sqlx::query_scalar("SELECT token_hash FROM aperture.mcp_clients WHERE id = $1").bind(&cid).fetch_one(common::app_db(&pool).await.pg()).await.unwrap();
     assert!(hash.starts_with("$argon2") && !hash.contains(&token));
     let (_, list, raw) = call(&a.router, Method::GET, "/api/v1/ai/mcp/clients", None).await;
     assert!(!raw.contains(&token));
@@ -1230,7 +1233,7 @@ async fn history_encrypted_at_rest_or_memory_only_migration_and_rekey() {
     let pool = db_or_skip!();
     let _g = LOCK.lock().await;
     reset(&pool).await;
-    let _ = sqlx::query("DELETE FROM aperture.tesla_charging_sessions").execute(&pool).await;
+    let _ = sqlx::query("DELETE FROM aperture.tesla_charging_sessions").execute(common::app_db(&pool).await.pg()).await;
     let (base, mock) = start_mock().await;
 
     // With a master key: title and messages are stored as v1 envelopes, readable through the API.
@@ -1239,11 +1242,11 @@ async fn history_encrypted_at_rest_or_memory_only_migration_and_rekey() {
     mock.push(text_turn("The garage code answer is 42", "end_turn", usage(10, 0, 0)));
     let (_, ev, _) = chat(&a.router, json!({"message": "secret question about my garage"})).await;
     assert_eq!(ev.last().unwrap().0, "done", "{ev:?}");
-    let titles: Vec<String> = sqlx::query_scalar("SELECT title FROM aperture.ai_conversations").fetch_all(&pool).await.unwrap();
+    let titles: Vec<String> = sqlx::query_scalar("SELECT title FROM aperture.ai_conversations").fetch_all(common::app_db(&pool).await.pg()).await.unwrap();
     assert_eq!(titles.len(), 1);
     assert!(titles[0].starts_with("v1:") && !titles[0].contains("about my garage"));
     let rows: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT content::text, display::text FROM aperture.ai_messages").fetch_all(&pool).await.unwrap();
+        sqlx::query_as("SELECT content::text, display::text FROM aperture.ai_messages").fetch_all(common::app_db(&pool).await.pg()).await.unwrap();
     assert!(rows.len() >= 2);
     for (c, d) in &rows {
         // Phrases with spaces: base64 never contains a space, so a match can't be a coincidence.
@@ -1270,33 +1273,34 @@ async fn history_encrypted_at_rest_or_memory_only_migration_and_rekey() {
     assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("encryption_key_missing")), "{v}");
     assert!(!raw.contains(OKEY));
     assert!(!b._dir.path().join("secrets.age").exists(), "never written without a key");
-    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.ai_messages").fetch_one(&pool).await.unwrap();
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.ai_messages").fetch_one(common::app_db(&pool).await.pg()).await.unwrap();
     mock.push(text_turn("In memory only", "end_turn", usage(10, 0, 0)));
     let (_, ev, _) = chat(&b.router, json!({"message": "do not store this"})).await;
     assert_eq!(ev.last().unwrap().0, "done", "{ev:?}");
-    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.ai_messages").fetch_one(&pool).await.unwrap();
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.ai_messages").fetch_one(common::app_db(&pool).await.pg()).await.unwrap();
     assert_eq!(before, after, "no message rows without a master key");
     let (_, list, _) = call(&b.router, Method::GET, "/api/v1/ai/conversations", None).await;
     assert_eq!(list.as_array().unwrap().len(), 1);
     assert_eq!(list[0]["title"], "do not store this");
 
     // Migration: plaintext rows (written before the key existed) are encrypted in place.
-    sqlx::query("INSERT INTO aperture.ai_conversations (id, title, model) VALUES ('conv_legacy', 'old plaintext title', 'm')").execute(&pool).await.unwrap();
+    let own = common::app_db(&pool).await;
+    sqlx::query("INSERT INTO aperture.ai_conversations (id, title, model) VALUES ('conv_legacy', 'old plaintext title', 'm')").execute(common::app_db(&pool).await.pg()).await.unwrap();
     sqlx::query(
         "INSERT INTO aperture.ai_messages (conversation_id, turn_id, role, content, display) VALUES ('conv_legacy', 't', 'user', \
          '[{\"type\":\"text\",\"text\":\"old plaintext msg\"}]', '{\"text\":\"old plaintext msg\"}')",
     )
-    .execute(&pool)
+    .execute(own.pg())
     .await
     .unwrap();
     let old = common::master_key(a._dir.path());
-    let s = aperture::encrypted_fields::encrypt_plaintext(&pool, old.fields()).await.unwrap();
+    let s = aperture::encrypted_fields::encrypt_plaintext(&own, old.fields()).await.unwrap();
     assert_eq!(s.rewritten, 3, "title, content, display");
-    assert_eq!(aperture::encrypted_fields::encrypt_plaintext(&pool, old.fields()).await.unwrap().rewritten, 0, "idempotent");
+    assert_eq!(aperture::encrypted_fields::encrypt_plaintext(&own, old.fields()).await.unwrap().rewritten, 0, "idempotent");
     let plain: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM aperture.ai_messages WHERE content::text LIKE '%plaintext%' OR display::text LIKE '%plaintext%'",
     )
-    .fetch_one(&pool)
+    .fetch_one(own.pg())
     .await
     .unwrap();
     assert_eq!(plain, 0);
@@ -1306,10 +1310,10 @@ async fn history_encrypted_at_rest_or_memory_only_migration_and_rekey() {
 
     // Rekey: everything moves to the new key; a second run has nothing to do.
     let new = aperture::vault::MasterKey::generate();
-    let s = aperture::encrypted_fields::rekey(&pool, old.fields(), new.fields()).await.unwrap();
+    let s = aperture::encrypted_fields::rekey(&own, old.fields(), new.fields()).await.unwrap();
     assert!(s.rewritten >= 5, "{s:?}");
-    assert_eq!(aperture::encrypted_fields::rekey(&pool, old.fields(), new.fields()).await.unwrap().rewritten, 0);
-    let t: String = sqlx::query_scalar("SELECT title FROM aperture.ai_conversations WHERE id = 'conv_legacy'").fetch_one(&pool).await.unwrap();
+    assert_eq!(aperture::encrypted_fields::rekey(&own, old.fields(), new.fields()).await.unwrap().rewritten, 0);
+    let t: String = sqlx::query_scalar("SELECT title FROM aperture.ai_conversations WHERE id = 'conv_legacy'").fetch_one(common::app_db(&pool).await.pg()).await.unwrap();
     assert_eq!(new.fields().open_str(aperture::encrypted_fields::AI_TITLE.aad, &t).unwrap(), "old plaintext title");
     assert!(old.fields().open_str(aperture::encrypted_fields::AI_TITLE.aad, &t).is_err());
     assert_key_not_logged();

@@ -1,9 +1,9 @@
 # Access overlay: Pangolin (newt). Use with compose.yml:
 #   docker compose -f compose.yml -f compose.pangolin.yml up -d
 #
-#   browser ──HTTPS──▶ Pangolin (SSO) ══WireGuard══▶ newt ──HTTP──▶ aperture:8080 on aperture_internal
+#   browser ──HTTPS──▶ Pangolin (SSO) ══WireGuard══▶ newt ──HTTP──▶ aperture-app:8080 on aperture_internal
 #
-# Pangolin resource: target http://aperture:8080, "Use Platform SSO" on, identity headers forwarded,
+# Pangolin resource: target http://aperture-app:8080, "Use Platform SSO" on, identity headers forwarded,
 # Proxy → Custom Headers `X-Aperture-Proxy-Secret: <APERTURE_PROXY_SECRET>`. No share links, PIN or
 # password auth (they carry no identity). Full guide: docs/ACCESS.md#pangolin
 #

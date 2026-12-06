@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, Check, Key, Refresh, Shuffle } from 'iconoir-react'
 import {
-  useRematchTeslaFleet, useSyncTeslaFleet, useTeslaFleet, useTeslaFleetStatus, useTeslaSessions, useTestTeslaFleet, useUpdateTeslaFleet,
+  useMirrorProvider, useRematchTeslaFleet, useSyncTeslaFleet, useTeslaFleet, useTeslaFleetStatus, useTeslaSessions, useTestTeslaFleet, useUpdateTeslaFleet,
 } from '@/api/queries'
 import { ApiError } from '@/api/client'
 import type { FleetProviderInfo, TeslaChargingSession, TeslaFleetSettings, TeslaFleetSettingsInput } from '@/api/types'
@@ -20,7 +20,8 @@ import {
   regionOf, sessionStatusLabel, sessionStatusTone, sessionsLine, statusLine, tokenLabel, tokenReadOnlyReason, type ProviderChoice, type TeslaRegion,
 } from '@/lib/fleet'
 import { cn } from '@/lib/utils'
-import { BlockedNotice, SaveState, SettingsGroup, SettingsRow, shows, type Part } from './ios'
+import { BlockedNotice, NavRow, SaveState, SettingsGroup, SettingsRow, shows, type Part } from './ios'
+import { sectionPath } from '@/lib/settingsNav'
 import { isExternal, saveErrorMessage, sourceBadge, sourceLabel } from '@/lib/secrets'
 
 function Row({ label, hint, children, sid }: { label: string; hint?: React.ReactNode; children: React.ReactNode; sid?: string }) {
@@ -79,6 +80,9 @@ function Body({ s, update, part }: { s: TeslaFleetSettings; update: Update; part
   const main = shows(part, false)
   const adv = shows(part, true)
   const on = s.provider !== 'none'
+  // MyTeslaMate's API Access next to a MyTeslaMate data source: managed on that page, not duplicated here.
+  const mirrorProvider = useMirrorProvider()
+  const managed = s.provider === 'myteslamate' && mirrorProvider === 'myteslamate'
   return (
     <>
       {main ? (
@@ -107,7 +111,11 @@ function Body({ s, update, part }: { s: TeslaFleetSettings; update: Update; part
           </div>
         </SettingsGroup>
       ) : null}
-      {main && on ? (
+      {main && on && managed ? (
+        <SettingsGroup title="Access">
+          <NavRow sid="tesla.token" to={sectionPath('myteslamate')} label="Managed on the MyTeslaMate page" detail="API Access token, connection and calls today" />
+        </SettingsGroup>
+      ) : main && on ? (
         <SettingsGroup title="Access">
           <TokenRow s={s} provider={current} update={update} />
           {isTeslaDirect(s.provider) ? <ClientIdRow s={s} update={update} /> : null}

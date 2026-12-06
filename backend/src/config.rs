@@ -105,9 +105,18 @@ impl fmt::Debug for MqttConfig {
 
 #[derive(Clone)]
 pub struct Config {
+    /// The TeslaMate data: TeslaMate's database (`teslamate` mode, `DATABASE_*`), or Aperture's
+    /// own database holding the mirror (`teslamateapi` mode, `APERTURE_DB_*`).
     pub db: Option<PgConnectOptions>,
     /// Host/port/database only, for log lines (never the password).
     pub db_display: String,
+    /// Aperture's own database when it is separate from `db` (`teslamate` mode with
+    /// `APERTURE_DB_*`). `None`: the `aperture` schema lives in `db` (legacy layout, mirror).
+    pub app_db: Option<PgConnectOptions>,
+    /// Host/port/database of `app_db`, for log lines.
+    pub app_db_display: String,
+    /// Where Aperture's own tables live (docs/API.md "Aperture's database").
+    pub db_layout: DbLayout,
     pub mqtt: Option<MqttConfig>,
     pub bind: SocketAddr,
     pub auth: AuthMode,
@@ -158,6 +167,194 @@ pub struct Config {
     pub view_only: bool,
     /// Per-client request rate limits (`APERTURE_RATE_LIMIT*`).
     pub rate_limit: RateLimitConfig,
+    /// Where TeslaMate data comes from (`APERTURE_SOURCE`, docs/API.md "Data source").
+    pub source: Source,
+}
+
+/// Where Aperture's own tables (the `aperture` schema) live.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DbLayout {
+    /// `teslamate` mode with `APERTURE_DB_*`: Aperture's own database (the default deployment).
+    Separate,
+    /// `teslamate` mode without `APERTURE_DB_*`: the `aperture` schema inside TeslaMate's
+    /// database (deprecated; kept so existing deployments keep working).
+    Legacy,
+    /// `teslamateapi` mode: one database (Aperture's) holds the mirror and the `aperture`
+    /// schema. `from_database_env`: it was configured with the old `DATABASE_*` names.
+    Mirror { from_database_env: bool },
+}
+
+impl DbLayout {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DbLayout::Separate => "separate",
+            DbLayout::Legacy => "legacy",
+            DbLayout::Mirror { .. } => "mirror",
+        }
+    }
+}
+
+/// `APERTURE_SOURCE`: TeslaMate's own database (default) or a mirror of a TeslaMateApi.
+#[derive(Clone, Debug, Default)]
+pub enum Source {
+    #[default]
+    TeslaMate,
+    TeslaMateApi(TmapiConfig),
+}
+
+impl Source {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Source::TeslaMate => "teslamate",
+            Source::TeslaMateApi(_) => "teslamateapi",
+        }
+    }
+    pub fn tmapi(&self) -> Option<&TmapiConfig> {
+        match self {
+            Source::TeslaMateApi(t) => Some(t),
+            Source::TeslaMate => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TmapiAuth {
+    Basic,
+    Bearer,
+}
+
+impl TmapiAuth {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TmapiAuth::Basic => "basic",
+            TmapiAuth::Bearer => "bearer",
+        }
+    }
+}
+
+/// The TeslaMateApi to mirror. `Debug` never prints the token.
+#[derive(Clone)]
+pub struct TmapiConfig {
+    /// Scheme + host (+ port), no path, no trailing slash.
+    pub base_url: String,
+    pub host: String,
+    /// `*.api.myteslamate.com` (external egress) vs a private Docker-network service (internal).
+    pub external: bool,
+    pub auth: TmapiAuth,
+    /// Basic-auth user name.
+    pub user: Option<String>,
+    pub token: crate::secrets_file::Secret,
+}
+
+impl fmt::Debug for TmapiConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TmapiConfig")
+            .field("base_url", &self.base_url)
+            .field("external", &self.external)
+            .field("auth", &self.auth)
+            .field("user", &self.user)
+            .field("token", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Which input a [`TmapiError`] is about (env variable or UI field).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TmapiField {
+    Url,
+    Auth,
+    User,
+    Token,
+}
+
+impl TmapiField {
+    /// The environment variable for this input.
+    pub fn env_var(self) -> &'static str {
+        match self {
+            TmapiField::Url => "APERTURE_TMAPI_URL",
+            TmapiField::Auth => "APERTURE_TMAPI_AUTH",
+            TmapiField::User => "APERTURE_TMAPI_USER",
+            TmapiField::Token => "APERTURE_TMAPI_TOKEN",
+        }
+    }
+}
+
+/// A TeslaMateApi config that failed validation. The message never echoes the token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TmapiError {
+    pub field: TmapiField,
+    pub message: String,
+}
+
+impl fmt::Display for TmapiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for TmapiError {}
+
+fn tmapi_err(field: TmapiField, message: impl Into<String>) -> TmapiError {
+    TmapiError { field, message: message.into() }
+}
+
+impl TmapiConfig {
+    /// Validates a TeslaMateApi config: the one set of rules for `APERTURE_TMAPI_*` (env) and
+    /// for a config saved in the UI (`PUT /api/v1/mirror/config`).
+    /// * `url`: `https://<instance>.api.myteslamate.com` (port 443) or `http(s)://` elsewhere
+    ///   (a self-hosted TeslaMateApi; its address is checked by the egress guard); base URL only
+    ///   (no credentials, path, query or fragment);
+    /// * `auth`: `basic` (default) or `bearer`;
+    /// * `user` (basic): default = the instance label of a MyTeslaMate host, else required; no `:`;
+    /// * `token`: at least 8 characters, no whitespace or control characters.
+    pub fn parse(url: &str, auth: Option<&str>, user: Option<String>, token: String) -> Result<Self, TmapiError> {
+        use TmapiField::{Auth, Token, Url, User};
+        let url = url::Url::parse(url.trim_end_matches('/')).map_err(|_| tmapi_err(Url, "the URL is not valid"))?;
+        if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+            return Err(tmapi_err(Url, "the URL must not contain credentials, a query or a fragment (enter the user and password separately)"));
+        }
+        if !matches!(url.path(), "" | "/") {
+            return Err(tmapi_err(Url, "the URL must be the base URL only (no path), e.g. https://your-instance.api.myteslamate.com"));
+        }
+        let host = url.host_str().ok_or_else(|| tmapi_err(Url, "the URL has no host"))?.to_ascii_lowercase();
+        let external = crate::egress::is_tmapi_external_host(&host);
+        if external {
+            crate::egress::validate_tmapi_host(&host).map_err(|e| tmapi_err(Url, e))?;
+            if url.scheme() != "https" || url.port().is_some_and(|p| p != 443) {
+                return Err(tmapi_err(Url, "MyTeslaMate must be https:// on port 443"));
+            }
+        } else if !matches!(url.scheme(), "http" | "https") {
+            return Err(tmapi_err(Url, "the URL must be http(s)://"));
+        }
+        let auth = match auth.unwrap_or("basic") {
+            "basic" => TmapiAuth::Basic,
+            "bearer" => TmapiAuth::Bearer,
+            _ => return Err(tmapi_err(Auth, "the sign-in method must be basic or bearer")),
+        };
+        let user = match (auth, user) {
+            (TmapiAuth::Basic, Some(u)) => Some(u),
+            (TmapiAuth::Basic, None) if external => host.split('.').next().map(String::from),
+            (TmapiAuth::Basic, None) => return Err(tmapi_err(User, "Basic Auth needs a user name for a self-hosted TeslaMateApi")),
+            (TmapiAuth::Bearer, _) => None,
+        };
+        if user.as_deref().is_some_and(|u| u.contains(':')) {
+            return Err(tmapi_err(User, "the user name must not contain ':'"));
+        }
+        if token.len() < 8 || token.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(tmapi_err(Token, "the password/token looks invalid (at least 8 characters, no spaces)"));
+        }
+        let base_url = format!("{}://{}", url.scheme(), url.host_str().unwrap_or_default())
+            + &url.port().map(|p| format!(":{p}")).unwrap_or_default();
+        Ok(TmapiConfig { base_url, host, external, auth, user, token: crate::secrets_file::Secret::new(token) })
+    }
+}
+
+/// Parses the `APERTURE_TMAPI_*` variables (only read when `APERTURE_SOURCE=teslamateapi`).
+fn parse_tmapi(get: &impl Fn(&str) -> Option<String>) -> anyhow::Result<TmapiConfig> {
+    let url = get("APERTURE_TMAPI_URL").context("APERTURE_SOURCE=teslamateapi requires APERTURE_TMAPI_URL")?;
+    let token = get("APERTURE_TMAPI_TOKEN").context("APERTURE_SOURCE=teslamateapi requires APERTURE_TMAPI_TOKEN (or _FILE)")?;
+    TmapiConfig::parse(&url, get("APERTURE_TMAPI_AUTH").as_deref(), get("APERTURE_TMAPI_USER"), token)
+        .map_err(|e| anyhow::anyhow!("{}: {}", e.field.env_var(), e.message))
 }
 
 /// Per-client rate limits (tower_governor, GCRA). `None` = that limit is off.
@@ -205,6 +402,8 @@ impl fmt::Debug for Config {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Config")
             .field("db", &self.db_display)
+            .field("app_db", &self.app_db_display)
+            .field("db_layout", &self.db_layout)
             .field("mqtt", &self.mqtt)
             .field("bind", &self.bind)
             .field("auth", &self.auth)
@@ -231,6 +430,7 @@ impl fmt::Debug for Config {
             .field("master_key", &self.master_key.as_ref().map(|_| "<present>"))
             .field("view_only", &self.view_only)
             .field("rate_limit", &self.rate_limit)
+            .field("source", &self.source)
             .finish()
     }
 }
@@ -246,8 +446,11 @@ pub const SECRET_VARS: &[&str] = &[
     "APERTURE_PROXY_SECRET",
     "DATABASE_URL",
     "DATABASE_PASS",
+    "APERTURE_DB_URL",
+    "APERTURE_DB_PASS",
     "MQTT_PASSWORD",
     "TESLAMATEAPI_TOKEN",
+    crate::secrets_file::TMAPI_TOKEN,
     crate::secrets_file::ANTHROPIC_API_KEY,
     crate::secrets_file::OPENAI_API_KEY,
     crate::secrets_file::GEMINI_API_KEY,
@@ -281,6 +484,38 @@ pub fn read_secret_file(var: &str, path: &str) -> anyhow::Result<Zeroizing<Strin
         bail!("{var}_FILE: the file is empty");
     }
     Ok(buf)
+}
+
+/// `{prefix}_URL`, or `{prefix}_HOST` (+ `_PORT`, `_NAME`, `_USER`, `_PASS`). Returns the
+/// options and a password-free `host:port/name` for log lines; `None` when neither is set.
+fn parse_db(
+    get: &impl Fn(&str) -> Option<String>,
+    prefix: &str,
+    default_name: &str,
+    default_user: &str,
+) -> anyhow::Result<Option<(PgConnectOptions, String)>> {
+    if let Some(url) = get(&format!("{prefix}_URL")) {
+        let opts: PgConnectOptions = url.parse().with_context(|| format!("{prefix}_URL is not a valid postgres URL"))?;
+        let display = format!("{}:{}/{}", opts.get_host(), opts.get_port(), opts.get_database().unwrap_or(""));
+        return Ok(Some((opts, display)));
+    }
+    let Some(host) = get(&format!("{prefix}_HOST")) else { return Ok(None) };
+    let port: u16 = get(&format!("{prefix}_PORT"))
+        .map(|p| p.parse())
+        .transpose()
+        .with_context(|| format!("{prefix}_PORT must be a port number"))?
+        .unwrap_or(5432);
+    let name = get(&format!("{prefix}_NAME")).unwrap_or_else(|| default_name.into());
+    let mut opts = PgConnectOptions::new()
+        .host(&host)
+        .port(port)
+        .database(&name)
+        .username(&get(&format!("{prefix}_USER")).unwrap_or_else(|| default_user.into()));
+    if let Some(pass) = get(&format!("{prefix}_PASS")).map(Zeroizing::new) {
+        // sqlx keeps its own copy (PgConnectOptions has no secret type).
+        opts = opts.password(&pass);
+    }
+    Ok(Some((opts, format!("{host}:{port}/{name}"))))
 }
 
 fn parse_bool(name: &str, v: &str) -> anyhow::Result<bool> {
@@ -334,38 +569,33 @@ impl Config {
     }
 
     fn build(get: &impl Fn(&str) -> Option<String>, raw: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
-        let (db, db_display) = if let Some(url) = get("DATABASE_URL") {
-            let opts: PgConnectOptions =
-                url.parse().context("DATABASE_URL is not a valid postgres URL")?;
-            let display = format!(
-                "{}:{}/{}",
-                opts.get_host(),
-                opts.get_port(),
-                opts.get_database().unwrap_or("")
-            );
-            (Some(opts), display)
-        } else if let Some(host) = get("DATABASE_HOST") {
-            let port: u16 = get("DATABASE_PORT")
-                .map(|p| p.parse())
-                .transpose()
-                .context("DATABASE_PORT must be a port number")?
-                .unwrap_or(5432);
-            let name = get("DATABASE_NAME").unwrap_or_else(|| "teslamate".into());
-            let mut opts = PgConnectOptions::new()
-                .host(&host)
-                .port(port)
-                .database(&name)
-                .username(&get("DATABASE_USER").unwrap_or_else(|| "teslamate".into()));
-            if let Some(pass) = get("DATABASE_PASS").map(Zeroizing::new) {
-                // sqlx keeps its own copy (PgConnectOptions has no secret type).
-                opts = opts.password(&pass);
-            }
-            (Some(opts), format!("{host}:{port}/{name}"))
-        } else {
-            (None, "<not configured>".into())
+        let source = match get("APERTURE_SOURCE").as_deref().unwrap_or("teslamate") {
+            "teslamate" => Source::TeslaMate,
+            "teslamateapi" => Source::TeslaMateApi(parse_tmapi(get)?),
+            other => bail!("APERTURE_SOURCE must be teslamate or teslamateapi (got {other:?})"),
         };
-
-        let mqtt = match get("MQTT_HOST") {
+        let teslamate_db = parse_db(get, "DATABASE", "teslamate", "teslamate")?;
+        let own_db = parse_db(get, "APERTURE_DB", "aperture", "aperture")?;
+        let none = || (None, "<not configured>".to_string());
+        let ((db, db_display), (app_db, app_db_display), db_layout) = match (&source, own_db) {
+            // Mirror: one database, Aperture's. `DATABASE_*` still accepted (warned at startup).
+            (Source::TeslaMateApi(_), Some(own)) => ((Some(own.0), own.1), none(), DbLayout::Mirror { from_database_env: false }),
+            (Source::TeslaMateApi(_), None) => {
+                let from_env = teslamate_db.is_some();
+                (teslamate_db.map(|(o, d)| (Some(o), d)).unwrap_or_else(none), none(), DbLayout::Mirror { from_database_env: from_env })
+            }
+            (Source::TeslaMate, Some(own)) => {
+                (teslamate_db.map(|(o, d)| (Some(o), d)).unwrap_or_else(none), (Some(own.0), own.1), DbLayout::Separate)
+            }
+            (Source::TeslaMate, None) => (teslamate_db.map(|(o, d)| (Some(o), d)).unwrap_or_else(none), none(), DbLayout::Legacy),
+        };
+        // Pin the search path. Postgres defaults to `"$user", public`, so when the DB role is
+        // named `aperture` (as the deploy docs recommend) unqualified TeslaMate tables such as
+        // `settings` would resolve to Aperture's own `aperture.settings` instead of
+        // `public.settings`. Aperture's tables are always schema-qualified.
+        let db = db.map(|o| o.options([("search_path", "public")]));
+        // The mirror's live state comes from polling TeslaMateApi, not MQTT.
+        let mqtt = match get("MQTT_HOST").filter(|_| matches!(source, Source::TeslaMate)) {
             Some(host) => Some(MqttConfig {
                 host,
                 port: get("MQTT_PORT")
@@ -536,6 +766,9 @@ impl Config {
         Ok(Config {
             db,
             db_display,
+            app_db,
+            app_db_display,
+            db_layout,
             mqtt,
             bind,
             auth,
@@ -562,6 +795,7 @@ impl Config {
             master_key,
             view_only,
             rate_limit,
+            source,
         })
     }
 
@@ -703,6 +937,41 @@ mod tests {
     }
 
     #[test]
+    fn source_teslamateapi() {
+        let src = ("APERTURE_SOURCE", "teslamateapi");
+        let tok = ("APERTURE_TMAPI_TOKEN", "fake-token-1234");
+        assert!(matches!(cfg(&[]).unwrap().source, Source::TeslaMate));
+        // MyTeslaMate: user defaults to the instance label; MQTT is ignored in this mode.
+        let c = cfg(&[src, tok, ("APERTURE_TMAPI_URL", "https://demo.api.myteslamate.com/"), ("MQTT_HOST", "mosquitto")]).unwrap();
+        let t = c.source.tmapi().unwrap();
+        assert!(t.external && t.auth == TmapiAuth::Basic);
+        assert_eq!((t.base_url.as_str(), t.user.as_deref()), ("https://demo.api.myteslamate.com", Some("demo")));
+        assert!(c.mqtt.is_none());
+        assert!(!format!("{c:?}").contains("fake-token"));
+        // Self-hosted: internal, basic needs a user; bearer doesn't.
+        let local = ("APERTURE_TMAPI_URL", "http://teslamateapi:8080");
+        assert!(cfg(&[src, tok, local]).is_err());
+        let c = cfg(&[src, tok, local, ("APERTURE_TMAPI_AUTH", "bearer")]).unwrap();
+        let t = c.source.tmapi().unwrap();
+        assert!(!t.external && t.base_url == "http://teslamateapi:8080" && t.user.is_none());
+        // Refused.
+        for url in [
+            "http://demo.api.myteslamate.com",
+            "https://demo.api.myteslamate.com:8443",
+            "https://a.b.api.myteslamate.com",
+            "https://demo.api.myteslamate.com/api/v1",
+            "https://user:pw@demo.api.myteslamate.com",
+            "https://demo.api.myteslamate.com/?token=x",
+            "ftp://teslamateapi",
+        ] {
+            assert!(cfg(&[src, tok, ("APERTURE_TMAPI_URL", url)]).is_err(), "{url}");
+        }
+        assert!(cfg(&[src, ("APERTURE_TMAPI_URL", "https://demo.api.myteslamate.com")]).is_err(), "token required");
+        assert!(cfg(&[src, ("APERTURE_TMAPI_TOKEN", "short"), ("APERTURE_TMAPI_URL", "https://demo.api.myteslamate.com")]).is_err());
+        assert!(cfg(&[("APERTURE_SOURCE", "grafana")]).is_err());
+    }
+
+    #[test]
     fn tailscale_non_loopback_needs_trusted_proxy() {
         let bind = ("APERTURE_BIND", "0.0.0.0:8080");
         assert!(cfg(&[bind]).is_err());
@@ -737,6 +1006,49 @@ mod tests {
             ])
             .is_ok()
         );
+    }
+
+    #[test]
+    fn db_layouts() {
+        let tm = ("DATABASE_HOST", "database");
+        let own = ("APERTURE_DB_HOST", "aperture-db");
+        // teslamate mode + APERTURE_DB_*: Aperture's own database (defaults aperture/aperture).
+        let c = cfg(&[tm, own, ("APERTURE_DB_PASS", "own_db_test_pw")]).unwrap();
+        assert_eq!(c.db_layout, DbLayout::Separate);
+        assert_eq!((c.db_display.as_str(), c.app_db_display.as_str()), ("database:5432/teslamate", "aperture-db:5432/aperture"));
+        assert_eq!(c.app_db.as_ref().unwrap().get_username(), "aperture");
+        assert!(!format!("{c:?}").contains("own_db_test_pw"));
+        // Without APERTURE_DB_*: the legacy layout (schema `aperture` in TeslaMate's database).
+        let c = cfg(&[tm]).unwrap();
+        assert_eq!(c.db_layout, DbLayout::Legacy);
+        assert!(c.app_db.is_none());
+        // A URL works too.
+        let c = cfg(&[tm, ("APERTURE_DB_URL", "postgres://aperture@aperture-db:5433/own")]).unwrap();
+        assert_eq!(c.app_db_display, "aperture-db:5433/own");
+        assert!(cfg(&[tm, ("APERTURE_DB_URL", "not a url")]).is_err());
+        assert!(cfg(&[tm, own, ("APERTURE_DB_PORT", "x")]).is_err());
+        // Mirror: one database; APERTURE_DB_* preferred, DATABASE_* still accepted.
+        let mirror = [("APERTURE_SOURCE", "teslamateapi"), ("APERTURE_TMAPI_TOKEN", "fake-token-1234"), ("APERTURE_TMAPI_URL", "https://demo.api.myteslamate.com")];
+        let c = cfg(&[mirror[0], mirror[1], mirror[2], own]).unwrap();
+        assert_eq!(c.db_layout, DbLayout::Mirror { from_database_env: false });
+        assert_eq!(c.db_display, "aperture-db:5432/aperture");
+        assert!(c.app_db.is_none());
+        let c = cfg(&[mirror[0], mirror[1], mirror[2], tm]).unwrap();
+        assert_eq!(c.db_layout, DbLayout::Mirror { from_database_env: true });
+        assert_eq!(c.db_display, "database:5432/teslamate");
+        let c = cfg(&[mirror[0], mirror[1], mirror[2], tm, own]).unwrap();
+        assert_eq!((c.db_layout, c.db_display.as_str()), (DbLayout::Mirror { from_database_env: false }, "aperture-db:5432/aperture"));
+    }
+
+    #[test]
+    fn app_db_password_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("pw");
+        std::fs::write(&f, "own_db_file_pw\n").unwrap();
+        let p = f.display().to_string();
+        let c = cfg(&[("DATABASE_HOST", "database"), ("APERTURE_DB_HOST", "aperture-db"), ("APERTURE_DB_PASS_FILE", &p)]).unwrap();
+        assert!(c.from_file("APERTURE_DB_PASS"));
+        assert!(!format!("{c:?}").contains("own_db_file_pw"));
     }
 
     #[test]

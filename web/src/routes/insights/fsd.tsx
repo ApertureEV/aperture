@@ -65,7 +65,7 @@ function FsdPage() {
         <PresetTabs value={preset} onChange={setPreset} />
       </div>
 
-      <section className="grid grid-cols-2 gap-5 lg:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
         <StatTile label="≈ FSD distance" loading={q.isLoading} value={f ? distance(f.fsd_km, units.length) : null} format={(v) => num(v, 0)} unit={distanceLabel(units.length)} />
         <StatTile label="≈ Share on FSD" loading={q.isLoading} value={f?.pct} format={(v) => num(v, 0)} unit="%" sub={f ? `of ${fsdDistance(f.driven_km, units.length, 0)} driven` : undefined} />
         <StatTile label="Drives with FSD" loading={q.isLoading} value={f ? f.drives.filter((d) => d.fsd_km > 0).length : null} format={(v) => num(v)} sub={f ? (f.covered_drives > f.drives.length ? `of the ${f.drives.length} newest of ${num(f.covered_drives)} covered drives` : `of ${f.covered_drives} covered drives`) : undefined} />

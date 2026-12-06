@@ -48,7 +48,8 @@ UI on the internal network, and every request needs a signed-in identity.
    (RS256, `aud`, `iss`, `exp`) in Cloudflare mode. `APERTURE_ALLOWED_USERS` is a second allowlist on top.
 2. **Aperture ↔ TeslaMate DB / MQTT.** Plain TCP on `aperture_internal`. Aperture uses a least-privilege role
    ([`deploy/sql/aperture-role.sql`](../deploy/sql/aperture-role.sql)): read everything except `tokens`, write only
-   geofences, charge cost and geofence assignments, and its own `aperture` schema.
+   geofences, charge cost and geofence assignments (its own data lives in its own database, `aperture-db`; older
+   installs kept an `aperture` schema in TeslaMate's database, see docs/API.md "Aperture's database").
 3. **Aperture ↔ egress proxy ↔ internet.** Aperture's in-code guard (`backend/src/egress.rs`) decides which feature
    may call which host, and only when you enabled it. The proxy enforces its own read-only allowlist, port 443 and
    SNI = host, independently of Aperture. TLS is validated by Aperture (rustls, bundled Mozilla roots), end to end.

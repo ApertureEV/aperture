@@ -1,0 +1,155 @@
+name: teslamate-compat
+# Tests Aperture against TeslaMate's REAL schema instead of the hand-written fixture:
+# the official TeslaMate image migrates an empty Postgres (its entrypoint runs the Ecto
+# migrations before `exec "$@"`, so `... teslamate/teslamate:<tag> true` migrates and exits;
+# no Tesla account, tokens or MQTT involved). Then, against that database:
+#   * the schema is dumped (`pg_dump -s`) and uploaded as an artifact,
+#   * the fixture's tables/columns/enums are diffed against it (scripts/schema-diff.sh),
+#   * the fixture DATA is loaded on top (scripts/test-db.sh seed-only, which also creates the empty
+#     `aperture_app` database: Aperture's own tables live there) and `cargo test` runs,
+#   * `aperture schema-check` must find every table/column/enum Aperture needs.
+# Nightly against `latest` catches TeslaMate schema changes before users hit them.
+on:
+  pull_request:
+    paths:
+      - "backend/src/**"
+      - "backend/tests/**"
+      - "backend/scripts/**"
+      - ".github/workflows/teslamate-compat.yml"
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: teslamate-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compat:
+    name: teslamate ${{ matrix.teslamate }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # TeslaMate images are pinned by tag, not digest: `latest` is meant to move (that is
+        # what the nightly run is for), and 4.5.0 is the release the fixture tracks (its
+        # latest migration, checked below, is the one in tests/fixtures/seed.sql). The digest
+        # actually pulled is printed in the log.
+        include:
+          - teslamate: "latest"
+            schema_version: ""
+          - teslamate: "4.5.0"
+            schema_version: "20261102130000"
+    # The Postgres major TeslaMate's install docs use (website/docs/installation/docker.md:
+    # postgres:19-trixie; TeslaMate supports 16 through 19). Throwaway credentials, ephemeral
+    # runner, no real data.
+    services:
+      postgres:
+        image: postgres:19-trixie
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: aperture_test
+          POSTGRES_DB: teslamate
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d teslamate"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CARGO_TERM_COLOR: always
+      TESLAMATE_IMAGE: teslamate/teslamate:${{ matrix.teslamate }}
+      EXPECTED_SCHEMA_VERSION: ${{ matrix.schema_version }}
+      # The database TeslaMate migrates; the tests also use teslamate_insights next to it.
+      REAL_URL: postgres://postgres:aperture_test@127.0.0.1:5432/teslamate
+      # tests/fixtures/schema.sql only, for the column diff and schema-check.
+      FIXTURE_URL: postgres://postgres:aperture_test@127.0.0.1:5432/aperture_fixture
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Postgres client binaries
+        run: echo "PGBIN=$(printf "%s\n" /usr/lib/postgresql/*/bin | sort -V | tail -1)" >> "$GITHUB_ENV"
+      - name: Migrate an empty database with the TeslaMate image
+        id: migrate
+        run: |
+          set -euo pipefail
+          docker pull "$TESLAMATE_IMAGE"
+          docker image inspect --format '{{join .RepoDigests ", "}}' "$TESLAMATE_IMAGE"
+          # ENCRYPTION_KEY: a random throwaway value for TeslaMate's runtime config; nothing
+          # is encrypted (no tokens are ever stored in this database).
+          docker run --rm --network host \
+            -e DATABASE_USER=postgres -e DATABASE_PASS=aperture_test \
+            -e DATABASE_HOST=127.0.0.1 -e DATABASE_PORT=5432 -e DATABASE_NAME=teslamate \
+            -e DISABLE_MQTT=true -e ENCRYPTION_KEY="$(openssl rand -hex 32)" \
+            "$TESLAMATE_IMAGE" true
+      - name: TeslaMate schema version
+        run: |
+          set -euo pipefail
+          version="$("$PGBIN/psql" -X -At -v ON_ERROR_STOP=1 -d "$REAL_URL" -c "SELECT max(version) FROM schema_migrations")"
+          echo "TeslaMate ${TESLAMATE_IMAGE#*:}: latest migration $version"
+          echo "TeslaMate \`${TESLAMATE_IMAGE#*:}\`: latest migration \`$version\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$EXPECTED_SCHEMA_VERSION" ] && [ "$version" != "$EXPECTED_SCHEMA_VERSION" ]; then
+            echo "::error::expected latest migration $EXPECTED_SCHEMA_VERSION, got $version"
+            exit 1
+          fi
+          # tests/api.rs compares /health's teslamate_schema_version with this.
+          echo "TEST_TESLAMATE_SCHEMA_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Dump the migrated schema
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          # pg_dump from the server's own image: the runner's client is an older major.
+          docker exec "$PG_CONTAINER" pg_dump -U postgres --schema-only --no-owner teslamate \
+            > "$RUNNER_TEMP/teslamate-schema.sql"
+          wc -l "$RUNNER_TEMP/teslamate-schema.sql"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: teslamate-schema-${{ matrix.teslamate }}
+          path: ${{ runner.temp }}/teslamate-schema.sql
+          if-no-files-found: error
+      - name: Load the fixture schema into its own database
+        id: fixture
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          "$PGBIN/psql" -X -q -v ON_ERROR_STOP=1 -d "${REAL_URL%/*}/postgres" -c "CREATE DATABASE aperture_fixture"
+          "$PGBIN/psql" -X -q -v ON_ERROR_STOP=1 -d "$FIXTURE_URL" -f tests/fixtures/schema.sql >/dev/null
+      - name: Fixture columns match the real schema
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        working-directory: backend
+        run: scripts/schema-diff.sh "$REAL_URL" "$FIXTURE_URL"
+      # Fixture data on the real schema; teslamate_insights is a copy of the migrated database,
+      # aperture_app an empty database for Aperture's own tables.
+      - name: Load the fixture data on top of the real schema
+        id: seed
+        if: ${{ !cancelled() && steps.migrate.outcome == 'success' }}
+        working-directory: backend
+        run: scripts/test-db.sh seed-only "$REAL_URL" | grep -E '^TEST_(APP_)?DATABASE_URL=' >> "$GITHUB_ENV"
+      # Plain rustup (preinstalled on the runner) instead of a third-party toolchain action.
+      - name: Toolchain
+        if: ${{ !cancelled() }}
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ !cancelled() }}
+        with:
+          workspaces: backend
+          key: teslamate-compat
+      - name: Tests against the real schema
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
+        working-directory: backend
+        run: cargo test --locked
+      - name: aperture schema-check (real schema)
+        if: ${{ !cancelled() && steps.migrate.outcome == 'success' }}
+        working-directory: backend
+        run: DATABASE_URL="$REAL_URL" cargo run --locked --bin aperture -- schema-check
+      - name: aperture schema-check (fixture schema)
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        working-directory: backend
+        run: DATABASE_URL="$FIXTURE_URL" cargo run --locked --bin aperture -- schema-check

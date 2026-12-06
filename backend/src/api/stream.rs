@@ -53,6 +53,8 @@ pub async fn stream(State(st): State<AppState>) -> impl IntoResponse {
 
 async fn sse(st: AppState) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let rx = st.live.tx.subscribe();
+    // Counted while the response stream is alive (the mirror's live poller speeds up).
+    let client = st.live.stream_client();
     let initial: Vec<Event> = st.live.snapshot().await.iter().filter_map(event).collect();
     let live = BroadcastStream::new(rx).filter_map(|m| async move {
         match m {
@@ -60,6 +62,9 @@ async fn sse(st: AppState) -> Sse<impl Stream<Item = Result<Event, Infallible>>>
             Err(BroadcastStreamRecvError::Lagged(_)) => None,
         }
     });
-    let s = stream::iter(initial).chain(live).map(Ok);
+    let s = stream::iter(initial).chain(live).map(move |e| {
+        let _alive = &client;
+        Ok(e)
+    });
     Sse::new(s).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("keep-alive"))
 }

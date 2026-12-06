@@ -36,6 +36,10 @@ hosts = [
   "fleet-api.prd.cn.vn.cloud.tesla.cn",
   "fleet-auth.prd.vn.cloud.tesla.com",
   "auth.tesla.cn",
+
+  # Data source "TeslaMateApi mirror" with MyTeslaMate (APERTURE_SOURCE=teslamateapi):
+  # uncomment and put your exact instance host (wildcards are not accepted here).
+  # "your-instance.api.myteslamate.com",
 ]
 
 # Optional limits (defaults shown).

@@ -338,6 +338,8 @@ mod tests {
             cost_source: None,
             price_suggestion: None,
             tesla_bill: None,
+            fast_charger_type: None,
+            network: None,
         }
     }
 

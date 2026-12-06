@@ -4,8 +4,18 @@
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::Context;
-use aperture::{AppState, build_router, config::Config, mqtt, settings::KvStore};
-use sqlx::postgres::PgPoolOptions;
+use aperture::{
+    AppState,
+    appdb::{AppDb, legacy},
+    build_router,
+    config::{Config, DbLayout},
+    mqtt,
+    settings::KvStore,
+};
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 use tracing_subscriber::{EnvFilter, fmt};
 
 #[tokio::main]
@@ -23,6 +33,8 @@ async fn main() -> anyhow::Result<()> {
         None | Some("serve") => {}
         Some("keygen") => return keygen(),
         Some("rekey") => return rekey(&args[1..]).await,
+        Some("schema-check") => return schema_check().await,
+        Some("drop-legacy-schema") => return drop_legacy_schema(&args[1..]).await,
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             return Ok(());
@@ -56,10 +68,16 @@ async fn main() -> anyhow::Result<()> {
     let fingerprint = aperture::egress::verify_fingerprint()?;
     tracing::info!("egress policy fingerprint: {fingerprint}");
     aperture::egress::init_from_env()?;
+    // Mirror mode with MyTeslaMate: the one TeslaMateApi host this process may reach.
+    if let Some(t) = cfg.source.tmapi().filter(|t| t.external) {
+        aperture::egress::select_tmapi_host(&t.host)?;
+    }
     tracing::info!(
         bind = %cfg.bind,
         auth = cfg.auth.as_str(),
         db = %cfg.db_display,
+        app_db = %cfg.app_db_display,
+        db_layout = cfg.db_layout.as_str(),
         mqtt = cfg.mqtt.as_ref().map(|m| m.host.as_str()).unwrap_or("<disabled>"),
         "starting aperture {}",
         env!("CARGO_PKG_VERSION")
@@ -69,31 +87,63 @@ async fn main() -> anyhow::Result<()> {
     // Car control on: TESLAMATEAPI_URL must be a private Docker-network service.
     aperture::control::validate_startup(&cfg).await?;
 
-    let pool = cfg.db.clone().map(|opts| {
-        let opts = opts
-            .application_name("aperture")
-            .options([("statement_timeout", "60s")]);
-        PgPoolOptions::new()
-            .max_connections(5)
-            .acquire_timeout(Duration::from_secs(5))
-            .connect_lazy_with(opts)
-    });
+    let pool = cfg.db.clone().map(lazy_pool);
     if let Some(p) = &pool
         && let Err(e) = sqlx::query("SELECT 1").execute(p).await
     {
         tracing::warn!(error = %e, "database not reachable at startup; will retry on demand");
     }
+    // Aperture's own tables (docs/API.md "Aperture's database").
+    let app_db: Option<AppDb> = match &cfg.app_db {
+        // No TeslaMate database yet (first run): Aperture's database will also hold the mirror once
+        // it is set up in the app, so it is the shared layout from the start.
+        Some(opts) if pool.is_none() => Some(AppDb::shared(lazy_pool(opts.clone()))),
+        Some(opts) => Some(AppDb::separate(lazy_pool(opts.clone()))),
+        None => pool.clone().map(AppDb::shared),
+    };
+    match cfg.db_layout {
+        DbLayout::Legacy if pool.is_some() => tracing::warn!(
+            "deprecated: Aperture's own data is kept in TeslaMate's database (schema aperture), which TeslaMate's \
+             backup/restore does not expect. Give Aperture its own database with APERTURE_DB_* and restart: the data \
+             is copied over automatically (docs/API.md \"Aperture's database\")"
+        ),
+        DbLayout::Mirror { from_database_env: true } => tracing::warn!(
+            "deprecated: APERTURE_SOURCE=teslamateapi reads Aperture's database from DATABASE_*; rename them to \
+             APERTURE_DB_* (same meaning)"
+        ),
+        _ => {}
+    }
+    if let (DbLayout::Separate, Some(app)) = (cfg.db_layout, &app_db) {
+        match legacy::check_not_teslamate(app).await {
+            Ok(true) => {
+                // One-time copy of the legacy `aperture` schema out of TeslaMate's database.
+                if let (Some(tm), false) = (&pool, cfg.no_migrate) {
+                    legacy::migrate_on_startup(tm, app).await;
+                }
+            }
+            Ok(false) => tracing::warn!("Aperture's database not reachable at startup; will retry on demand"),
+            Err(e) => anyhow::bail!(e),
+        }
+    }
 
-    let kv = KvStore::init(pool.clone(), cfg.no_migrate).await;
+    // Mirror mode: Aperture's own database gets TeslaMate's layout (once); a real TeslaMate
+    // database is refused. Never in `teslamate` mode.
+    if let Some(t) = cfg.source.tmapi() {
+        let Some(p) = &pool else {
+            anyhow::bail!("APERTURE_SOURCE=teslamateapi needs Aperture's own database (APERTURE_DB_URL or APERTURE_DB_HOST)");
+        };
+        aperture::mirror::prepare_on_startup(p, t).await?;
+    }
+    let kv = KvStore::init(app_db.clone(), cfg.no_migrate).await;
     let live = Arc::new(mqtt::LiveHub::new());
     let mqtt_task = cfg.mqtt.clone().map(|m| tokio::spawn(mqtt::run(m, live.clone())));
-    if mqtt_task.is_none() {
+    if mqtt_task.is_none() && cfg.source.tmapi().is_none() && pool.is_some() {
         tracing::warn!("MQTT_HOST not set; live state comes from the database only");
     }
 
     let bind = cfg.bind;
     let master_key = cfg.master_key.clone();
-    let state = AppState::new(cfg, pool.clone(), live, kv);
+    let state = AppState::with_app_db(cfg, pool.clone(), app_db.clone(), live, kv);
     if state.secrets.load_state() == aperture::secrets_file::LoadState::WrongKey {
         anyhow::bail!(
             "secrets.age in {} cannot be decrypted with the master key at {}: restore the original key file \
@@ -103,7 +153,7 @@ async fn main() -> anyhow::Result<()> {
         );
     }
     // Encrypt Ion history / raw Tesla JSON rows written before the master key existed.
-    if let (Some(p), Some(k)) = (&pool, master_key) {
+    if let (Some(p), Some(k)) = (&app_db, master_key) {
         tokio::spawn(aperture::encrypted_fields::migrate_on_startup(p.clone(), k));
     }
     // Settings → Privacy & Security: Ultra Secure Mode, Internet Access, Vehicle Controls.
@@ -116,11 +166,22 @@ async fn main() -> anyhow::Result<()> {
     aperture::fuel::sync_egress(&aperture::insights::InsightSettings::load(&state.kv).await);
     // Tesla Fleet connection: only the provider selected in Settings (none by default).
     aperture::fleet::settings::FleetSettings::load_synced(&state.kv).await;
+    // First run: a MyTeslaMate / TeslaMateApi config saved in the app (env wins) starts mirror mode.
+    aperture::mirror::setup::load_on_startup(&state).await;
+    if pool.is_none() && state.db().is_none() {
+        tracing::info!(
+            can_configure = aperture::mirror::setup::can_configure(&state),
+            "no TeslaMate data source configured yet: the app shows the first-run setup"
+        );
+    }
     aperture::egress::log_startup(&state);
     if let Some(cf) = state.cf.clone() {
         // Warm the Cloudflare Access key cache (only in this mode).
         tokio::spawn(async move { cf.jwks.refresh().await });
     }
+    // TeslaMate schema check: at startup, then periodically (reported in Settings → About).
+    let check_writes = !state.cfg.view_only;
+    let schema_task = tokio::spawn(aperture::db::schema_check::run_when_configured(state.clone(), check_writes));
     let dcfc_task = tokio::spawn(aperture::dcfc::run_background(state.clone()));
     let fuel_task = tokio::spawn(aperture::fuel::run_background(state.clone()));
     // Notifications: watches live state; sends only when enabled and a URL is configured.
@@ -130,6 +191,9 @@ async fn main() -> anyhow::Result<()> {
     // Tesla Fleet: charging history + FSD history, and the FSD stream while a car is driving.
     let fleet_task = tokio::spawn(aperture::fleet::run_background(state.clone()));
     let fsd_task = tokio::spawn(aperture::fleet::run_fsd_stream(state.clone()));
+    // TeslaMateApi mirror (APERTURE_SOURCE=teslamateapi only; return at once otherwise).
+    let mirror_task = tokio::spawn(aperture::mirror::run_background(state.clone()));
+    let mirror_live_task = tokio::spawn(aperture::mirror::live::run(state.clone()));
     // Smart-charging automation: only exists with car control compiled in and enabled.
     #[cfg(feature = "car-control")]
     let smart_task = aperture::smart_charge::scheduler::spawn(state.clone());
@@ -141,12 +205,15 @@ async fn main() -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown())
         .await?;
 
+    schema_task.abort();
     dcfc_task.abort();
     fuel_task.abort();
     notify_task.abort();
     tariff_task.abort();
     fleet_task.abort();
     fsd_task.abort();
+    mirror_task.abort();
+    mirror_live_task.abort();
     #[cfg(feature = "car-control")]
     if let Some(t) = smart_task {
         t.abort();
@@ -157,14 +224,68 @@ async fn main() -> anyhow::Result<()> {
     if let Some(p) = pool {
         p.close().await;
     }
+    if let Some(a) = app_db.filter(AppDb::is_separate) {
+        a.pg().close().await;
+    }
     tracing::info!("stopped");
     Ok(())
 }
 
 const USAGE: &str = "usage: aperture [serve]
+       aperture schema-check                 check TeslaMate's database has every table/column Aperture needs
+                                             (exit 0 ok, 1 mismatch, 2 unreachable)
        aperture keygen                       print a new age master key (identity) to stdout
        aperture rekey --new-key-file PATH    re-encrypt secrets.age and the encrypted DB fields to a new master key
-                                             (stop the server first; the current key is read from APERTURE_MASTER_KEY_FILE)";
+                                             (stop the server first; the current key is read from APERTURE_MASTER_KEY_FILE)
+       aperture drop-legacy-schema --yes     after the move to Aperture's own database (APERTURE_DB_*): drop the old
+                                             `aperture` schema from TeslaMate's database, only if its row counts still
+                                             match the copy";
+
+fn lazy_pool(opts: PgConnectOptions) -> PgPool {
+    let opts = opts.application_name("aperture").options([("statement_timeout", "60s")]);
+    PgPoolOptions::new().max_connections(5).acquire_timeout(Duration::from_secs(5)).connect_lazy_with(opts)
+}
+
+/// `aperture drop-legacy-schema --yes`: see `appdb::legacy::drop_legacy`.
+async fn drop_legacy_schema(args: &[String]) -> anyhow::Result<()> {
+    let yes = match args {
+        [] => false,
+        [a] if a == "--yes" => true,
+        _ => anyhow::bail!("usage: aperture drop-legacy-schema --yes"),
+    };
+    if !yes {
+        eprintln!("{}", legacy::DropError::NotConfirmed);
+        eprintln!("usage: aperture drop-legacy-schema --yes");
+        std::process::exit(1);
+    }
+    let cfg = Config::from_env()?;
+    let (Some(tm), Some(app), DbLayout::Separate) = (cfg.db.clone(), cfg.app_db.clone(), cfg.db_layout) else {
+        anyhow::bail!("needs APERTURE_SOURCE=teslamate with both TeslaMate's database (DATABASE_*) and Aperture's (APERTURE_DB_*)");
+    };
+    let connect = |o: PgConnectOptions| PgPoolOptions::new().max_connections(2).acquire_timeout(Duration::from_secs(10)).connect_with(o);
+    let tm = connect(tm).await.context("connecting to TeslaMate's database")?;
+    let app = AppDb::separate(connect(app).await.context("connecting to Aperture's database")?);
+    let r = legacy::drop_legacy(&tm, &app, yes).await;
+    tm.close().await;
+    app.pg().close().await;
+    match r {
+        Ok(legacy::Dropped::NothingThere) => {
+            println!("TeslaMate's database has no aperture schema: nothing to drop.");
+            Ok(())
+        }
+        Ok(legacy::Dropped::Dropped(counts)) => {
+            for (t, n) in &counts {
+                println!("aperture.{t}: {n} rows (copied to Aperture's database)");
+            }
+            println!("dropped schema aperture from TeslaMate's database.");
+            Ok(())
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+}
 
 /// `aperture keygen`: a new age X25519 identity on stdout (nothing else is written).
 fn keygen() -> anyhow::Result<()> {
@@ -202,11 +323,13 @@ async fn rekey(args: &[String]) -> anyhow::Result<()> {
     if new.recipient() == old.recipient() {
         anyhow::bail!("the new key is the same as the current key");
     }
-    if let Some(opts) = cfg.db.clone() {
+    // The encrypted fields live in Aperture's own tables.
+    if let Some(opts) = cfg.app_db.clone().or_else(|| cfg.db.clone()) {
         let pool = PgPoolOptions::new().max_connections(2).acquire_timeout(Duration::from_secs(10)).connect_with(opts).await.context("connecting to the database")?;
-        let s = aperture::encrypted_fields::rekey(&pool, old.fields(), new.fields()).await.context("re-encrypting database fields")?;
+        let app = AppDb::shared(pool);
+        let s = aperture::encrypted_fields::rekey(&app, old.fields(), new.fields()).await.context("re-encrypting database fields")?;
         eprintln!("database: {} values re-encrypted, {} already under the new key", s.rewritten, s.skipped);
-        pool.close().await;
+        app.pg().close().await;
     } else {
         eprintln!("database: not configured, skipped");
     }
@@ -215,6 +338,34 @@ async fn rekey(args: &[String]) -> anyhow::Result<()> {
     eprintln!("secrets.age: {}", if rewrote { "re-encrypted" } else { "nothing to do" });
     eprintln!("done. Now replace the master key file with {} and restart Aperture.", new_path.display());
     Ok(())
+}
+
+/// `aperture schema-check`: the startup schema check, once, on stdout.
+async fn schema_check() -> anyhow::Result<()> {
+    let cfg = Config::from_env()?;
+    let Some(opts) = cfg.db.clone() else { anyhow::bail!("no database configured (DATABASE_URL or DATABASE_HOST)") };
+    let pool = match PgPoolOptions::new().max_connections(1).acquire_timeout(Duration::from_secs(10)).connect_with(opts).await {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("database not reachable: {e}");
+            std::process::exit(2);
+        }
+    };
+    let r = aperture::db::schema_check::check(&pool, !cfg.view_only).await;
+    pool.close().await;
+    match r {
+        Ok(r) => {
+            print!("{}", aperture::db::schema_check::render(&r));
+            if r.status != aperture::db::schema_check::SchemaStatus::Ok {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            eprintln!("schema check failed: {e}");
+            std::process::exit(2);
+        }
+    }
 }
 
 async fn shutdown() {

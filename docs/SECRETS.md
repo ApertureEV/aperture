@@ -32,10 +32,11 @@ environment of every process in the container. A `_FILE` that is set but unreada
 startup with an error that names the variable (never the content).
 
 Variables with a `_FILE` variant: `APERTURE_SESSION_SECRET`, `APERTURE_PASSWORD_HASH`, `APERTURE_PROXY_SECRET`,
-`DATABASE_URL`, `DATABASE_PASS`, `MQTT_PASSWORD`, `TESLAMATEAPI_TOKEN`, `APERTURE_ANTHROPIC_API_KEY`,
+`DATABASE_URL`, `DATABASE_PASS`, `APERTURE_DB_URL`, `APERTURE_DB_PASS`, `MQTT_PASSWORD`, `TESLAMATEAPI_TOKEN`, `APERTURE_ANTHROPIC_API_KEY`,
 `APERTURE_OPENAI_API_KEY`, `APERTURE_GEMINI_API_KEY`, `APERTURE_LOCAL_AI_API_KEY`, `APERTURE_DCFC_API_KEY`,
 `APERTURE_EIA_API_KEY`, `APERTURE_NOTIFY_URL`, `APERTURE_NOTIFY_TOKEN`, `APERTURE_MYTESLAMATE_TOKEN`,
-`APERTURE_TESLEMETRY_TOKEN`, `APERTURE_TESLA_REFRESH_TOKEN`.
+`APERTURE_TESLEMETRY_TOKEN`, `APERTURE_TESLA_REFRESH_TOKEN`, `APERTURE_TMAPI_TOKEN` (the MyTeslaMate / TeslaMateApi password,
+also saved from the first-run setup).
 
 Example (compose):
 
@@ -111,7 +112,9 @@ docker compose -f compose.yml -f compose.tailscale.yml up -d
 ```
 
 `rekey` re-encrypts the encrypted DB fields and `secrets.age` to the new key. Values already under the new key are
-skipped, so an interrupted run can simply be repeated.
+skipped, so an interrupted run can simply be repeated. The DB fields are in Aperture's own database (`APERTURE_DB_*`;
+docs/API.md "Aperture's database"). An old `aperture` schema still left in TeslaMate's database is not re-encrypted:
+remove it first with `aperture drop-legacy-schema --yes`.
 
 ## In memory
 

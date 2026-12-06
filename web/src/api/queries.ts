@@ -1,9 +1,10 @@
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { session } from '@/lib/session'
+import { providerOf } from '@/lib/mirror'
 import { api, type RangeQuery } from './client'
 import type {
-  AppSettings, Bucket, CarCommandName, CommandParams, DcfcSettingsInput, DeparturePlanInput, FuelInput, GeofenceInput, SmartChargePatch, HeatMetric, InsightSettings,
-  NotificationSettingsInput, SecurityPatch, TeslaFleetSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings, ParkingSettings, RangeRequestQuery,
+  AppSettings, Bucket, CarCommandName, DataSource, MirrorConfigInput, MirrorProvider, MirrorStatus, CommandParams, DcfcSettingsInput, DeparturePlanInput, FuelInput, GeofenceInput, SmartChargePatch, HeatMetric, InsightSettings,
+  NetworkKey, NotificationSettingsInput, SecurityPatch, TeslaFleetSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings, ParkingSettings, RangeRequestQuery,
 } from './types'
 import type { AiProposal, AiSettingsInput } from './types'
 
@@ -23,11 +24,15 @@ export const qk = {
   drive: (id: number) => ['drive', id] as const,
   charges: (id: number, q: object) => ['car', id, 'charges', q] as const,
   chargeStats: (id: number, q: object) => ['car', id, 'charge-stats', q] as const,
+  chargingNetworks: (id: number, q: object) => ['car', id, 'charge-networks', q] as const,
+  networkCurve: (id: number, key: string, q: object) => ['car', id, 'charge-networks', key, 'curve', q] as const,
   charge: (id: number) => ['charge', id] as const,
   geofences: ['geofences'] as const,
   priceSuggestion: (id: number) => ['charge', id, 'price-suggestion'] as const,
   dcfc: ['dcfc'] as const,
   dcfcStatus: ['dcfc', 'status'] as const,
+  mirror: ['mirror'] as const,
+  setup: ['setup'] as const,
   tesla: ['tesla'] as const,
   teslaStatus: ['tesla', 'status'] as const,
   teslaSessions: (q: object) => ['tesla', 'sessions', q] as const,
@@ -109,7 +114,7 @@ export const useDrive = (id: number) => useQuery({ queryKey: qk.drive(id), query
 
 export function useChargesInfinite(
   id: number | undefined,
-  q: RangeQuery & { geofence_id?: number | null; kind?: 'ac' | 'dc' | null },
+  q: RangeQuery & { geofence_id?: number | null; kind?: 'ac' | 'dc' | null; network?: NetworkKey | null },
 ) {
   return useInfiniteQuery({
     queryKey: qk.charges(id ?? 0, q),
@@ -121,6 +126,12 @@ export function useChargesInfinite(
 }
 export const useChargeStats = (id: number | undefined, q: RangeQuery & { bucket: Bucket }) =>
   useQuery({ queryKey: qk.chargeStats(id ?? 0, q), queryFn: () => api.chargeStats(id!, q), enabled: id != null, placeholderData: keepPreviousData })
+/** Every session in the window grouped by charging network (Supercharger, EVgo, Home, …). */
+export const useChargingNetworks = (id: number | undefined, q: RangeQuery & { bucket: Bucket }) =>
+  useQuery({ queryKey: qk.chargingNetworks(id ?? 0, q), queryFn: () => api.chargingNetworks(id!, q), enabled: id != null, placeholderData: keepPreviousData })
+/** One network's charging curve (power vs SoC per session, typical median) and monthly trend. */
+export const useNetworkCurve = (id: number | undefined, key: NetworkKey, q: RangeQuery) =>
+  useQuery({ queryKey: qk.networkCurve(id ?? 0, key, q), queryFn: () => api.networkCurve(id!, key, q), enabled: id != null && !!key, placeholderData: keepPreviousData })
 export const useCharge = (id: number) => useQuery({ queryKey: qk.charge(id), queryFn: () => api.charge(id) })
 
 export function useUpdateChargeCost(id: number) {
@@ -255,6 +266,78 @@ export function useSyncDcfc() {
   return useMutation({ mutationFn: api.syncDcfc, onSuccess: (data) => qc.setQueryData(qk.dcfcStatus, data) })
 }
 
+// ---------------------------------------------------------------- Data source (TeslaMateApi mirror)
+/** Health.source; undefined until Health loads. An older backend without the field means TeslaMate. */
+export function useDataSource(): DataSource | undefined {
+  const h = useHealth().data
+  return h ? (h.source ?? 'teslamate') : undefined
+}
+/** MirrorStatus; polls faster while a sync runs or the history import is still going. */
+export const useMirrorStatus = (enabled = true) =>
+  useQuery({
+    queryKey: qk.mirror,
+    queryFn: api.mirror,
+    enabled,
+    refetchInterval: (q) => {
+      const d = q.state.data
+      if (!d || d.source !== 'teslamateapi') return false
+      return d.syncing ? 3_000 : d.backfill_complete ? 60_000 : 15_000
+    },
+  })
+/** The mirror's provider ("myteslamate" | "teslamateapi"), null in TeslaMate mode, undefined while loading. */
+export function useMirrorProvider(): MirrorProvider | null | undefined {
+  const source = useDataSource()
+  const m = useMirrorStatus(source === 'teslamateapi').data
+  if (source === undefined) return undefined
+  if (source !== 'teslamateapi') return null
+  return m ? providerOf(m) : undefined
+}
+/** "Sync now" (POST /mirror/sync); shared by the hook and its test. */
+export function syncMirrorOptions(qc: QueryClient) {
+  return {
+    mutationFn: () => api.syncMirror(),
+    onSuccess: (data: MirrorStatus) => qc.setQueryData(qk.mirror, data),
+    // 409 busy: a run is already going; refetch so the page shows it.
+    onError: () => qc.invalidateQueries({ queryKey: qk.mirror }),
+  }
+}
+export function useSyncMirror() {
+  return useMutation(syncMirrorOptions(useQueryClient()))
+}
+
+// ---------------------------------------------------------------- First-run setup (MyTeslaMate)
+/** GET /setup; an older backend without it (404) means "configured" to the caller (isError). */
+export const useSetup = () => useQuery({ queryKey: qk.setup, queryFn: api.setup, retry: false, staleTime: 30_000 })
+/** POST /mirror/test: a dry run, stores nothing. */
+export const useTestMirror = () => useMutation({ mutationFn: (body: MirrorConfigInput) => api.testMirror(body) })
+/** After the data source changed: everything read from TeslaMate's data is stale. */
+function invalidateSourceChange(qc: QueryClient) {
+  for (const key of [qk.setup, qk.health, qk.settings, qk.cars, qk.geofences]) qc.invalidateQueries({ queryKey: key })
+  qc.invalidateQueries({ predicate: (q) => ['car', 'drive', 'charge', 'trip', 'fuel'].includes(String(q.queryKey[0])) })
+}
+/** PUT /mirror/config (409 mirror_not_empty: resend with `reset: true` after confirming). */
+export function useSaveMirrorConfig() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: MirrorConfigInput) => api.saveMirrorConfig(body),
+    onSuccess: (data: MirrorStatus) => {
+      qc.setQueryData(qk.mirror, data)
+      invalidateSourceChange(qc)
+    },
+  })
+}
+/** DELETE /mirror/config (UI-saved config only). */
+export function useDeleteMirrorConfig() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.deleteMirrorConfig(),
+    onSuccess: (data: MirrorStatus) => {
+      qc.setQueryData(qk.mirror, data)
+      invalidateSourceChange(qc)
+    },
+  })
+}
+
 // ---------------------------------------------------------------- Tesla Fleet connection
 export const useTeslaFleet = () => useQuery({ queryKey: qk.tesla, queryFn: api.teslaFleet })
 export const useTeslaFleetStatus = (enabled = true) =>
@@ -273,7 +356,7 @@ function invalidateTeslaData(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: qk.teslaStatus })
   qc.invalidateQueries({ queryKey: ['tesla', 'sessions'] })
   // charges (list, stats, detail) carry cost / cost_source / tesla_bill
-  qc.invalidateQueries({ predicate: (q) => (q.queryKey[0] === 'car' && (q.queryKey[2] === 'charges' || q.queryKey[2] === 'charge-stats' || q.queryKey[2] === 'insights')) || q.queryKey[0] === 'charge' })
+  qc.invalidateQueries({ predicate: (q) => (q.queryKey[0] === 'car' && (q.queryKey[2] === 'charges' || q.queryKey[2] === 'charge-stats' || q.queryKey[2] === 'charge-networks' || q.queryKey[2] === 'insights')) || q.queryKey[0] === 'charge' })
   qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'drive' && q.queryKey[2] === 'fsd' })
 }
 

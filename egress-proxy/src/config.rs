@@ -98,14 +98,26 @@ pub struct Config {
     pub sha256: String,
 }
 
+/// Read-error text. On permission errors it names the UID and the mode the file needs.
+fn read_error(path: &Path, e: &std::io::Error) -> String {
+    let mut msg = format!("cannot read {}: {e}", path.display());
+    if e.kind() == std::io::ErrorKind::PermissionDenied {
+        msg.push_str(&format!(
+            " (this proxy runs as UID 65532 and needs read permission on {}; fix with: chmod 644 allowlist.toml)",
+            path.display()
+        ));
+    }
+    msg
+}
+
 impl Config {
     /// Reads and validates the allowlist file.
     pub fn load(path: &Path) -> Result<Config, String> {
-        let meta = std::fs::metadata(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let meta = std::fs::metadata(path).map_err(|e| read_error(path, &e))?;
         if meta.len() > MAX_FILE_BYTES {
             return Err(format!("{} is larger than {MAX_FILE_BYTES} bytes", path.display()));
         }
-        let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let bytes = std::fs::read(path).map_err(|e| read_error(path, &e))?;
         Config::parse(&bytes)
     }
 
@@ -211,6 +223,15 @@ mod tests {
 
     fn cfg(text: &str) -> Result<Config, String> {
         Config::parse(text.as_bytes())
+    }
+
+    #[test]
+    fn permission_error_names_uid_and_fix() {
+        let e = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let m = read_error(Path::new("/etc/aperture-egress/allowlist.toml"), &e);
+        assert!(m.contains("allowlist.toml") && m.contains("65532") && m.contains("chmod 644"), "{m}");
+        let e = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(!read_error(Path::new("x"), &e).contains("65532"));
     }
 
     #[test]

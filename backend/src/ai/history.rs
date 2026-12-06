@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use chrono::Utc;
 use serde_json::Value;
-use sqlx::PgPool;
+
 
 use super::store::{self, Conversation, StoredMessage};
 use crate::{
@@ -49,12 +49,12 @@ fn enc_err(e: crate::vault::VaultError) -> sqlx::Error {
 
 /// Where conversations go: the DB (encrypted) or memory.
 pub enum History<'a> {
-    Db(&'a PgPool, &'a FieldCipher),
+    Db(&'a crate::appdb::AppDb, &'a FieldCipher),
     Memory(&'a MemHistory),
 }
 
 impl<'a> History<'a> {
-    pub fn of(st: &'a AppState, pool: &'a PgPool) -> Self {
+    pub fn of(st: &'a AppState, pool: &'a crate::appdb::AppDb) -> Self {
         match &st.cfg.master_key {
             Some(k) => History::Db(pool, k.fields()),
             None => History::Memory(&st.ai.memory),

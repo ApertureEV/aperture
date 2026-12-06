@@ -17,6 +17,7 @@ pub mod settings;
 pub mod store;
 pub mod teslemetry;
 
+use crate::appdb::AppDb;
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Mutex,
@@ -175,7 +176,8 @@ impl Fleet {
     }
 
     /// Creates the tables once (unless `no_migrate`). Returns whether they are usable.
-    pub async fn ensure_schema(&self, pool: &PgPool, no_migrate: bool) -> bool {
+    pub async fn ensure_schema(&self, app: &crate::appdb::AppDb, no_migrate: bool) -> bool {
+        let pool = app.pg();
         *self
             .schema
             .get_or_init(|| async {
@@ -183,7 +185,7 @@ impl Fleet {
                     return sqlx::query("SELECT 1 FROM aperture.tesla_charging_sessions LIMIT 1").execute(pool).await.is_ok()
                         && sqlx::query("SELECT 1 FROM aperture.fsd_samples LIMIT 1").execute(pool).await.is_ok();
                 }
-                match store::ensure_schema(pool).await {
+                match store::ensure_schema(app).await {
                     Ok(()) => true,
                     Err(e) => {
                         tracing::warn!(error = %e, "could not create Tesla Fleet tables; the Tesla connection is unavailable");
@@ -281,11 +283,11 @@ async fn apply_opts(st: &AppState, s: &FleetSettings) -> ApplyOpts {
 }
 
 /// Matches (and applies) every stored session that is not applied yet. No network.
-async fn process_pending(pool: &PgPool, opts: &ApplyOpts, res: &mut SyncResult) -> Result<u32, sqlx::Error> {
+async fn process_pending(tm: &PgPool, pool: &AppDb, opts: &ApplyOpts, res: &mut SyncResult) -> Result<u32, sqlx::Error> {
     let rows = store::pending(pool, 2000).await?;
     let n = rows.len() as u32;
     for s in &rows {
-        let status = store::process(pool, s, opts).await?;
+        let status = store::process(tm, pool, s, opts).await?;
         res.count(status);
     }
     Ok(n)
@@ -302,14 +304,14 @@ pub struct RematchResult {
 }
 
 pub async fn rematch(st: &AppState) -> Result<RematchResult, String> {
-    let pool = st.db.as_ref().ok_or("database not configured")?;
+    let (tm, pool) = st.pools().map_err(|_| "database not configured")?;
     if !st.fleet.ensure_schema(pool, st.cfg.no_migrate).await {
         return Err("Tesla Fleet tables are not available".into());
     }
     let s = FleetSettings::load(&st.kv).await;
     let opts = apply_opts(st, &s).await;
     let mut res = SyncResult::default();
-    let n = process_pending(pool, &opts, &mut res).await.map_err(|e| {
+    let n = process_pending(tm, pool, &opts, &mut res).await.map_err(|e| {
         tracing::warn!(error = %e, "Tesla re-match failed");
         "database error".to_string()
     })?;
@@ -330,7 +332,7 @@ fn history_path(vin: &str, from: DateTime<Utc>, to: DateTime<Utc>, page: usize) 
 pub async fn run_once(st: &AppState, restart: bool) -> Result<SyncResult, String> {
     let fleet = &st.fleet;
     let Ok(_guard) = fleet.run_lock.try_lock() else { return Err("a sync is already running".into()) };
-    let pool = st.db.as_ref().ok_or("database not configured")?;
+    let (tm, pool) = st.pools().map_err(|_| "database not configured")?;
     if !fleet.ensure_schema(pool, st.cfg.no_migrate).await {
         return Err("Tesla Fleet tables are not available".into());
     }
@@ -341,7 +343,7 @@ pub async fn run_once(st: &AppState, restart: bool) -> Result<SyncResult, String
     if let Ok(mut r) = fleet.state.lock() {
         r.running = true;
     }
-    let res = sync_inner(st, pool, &s, restart).await;
+    let res = sync_inner(st, tm, pool, &s, restart).await;
     let now = Utc::now();
     if let Ok(mut r) = fleet.state.lock() {
         r.running = false;
@@ -367,7 +369,7 @@ pub async fn run_once(st: &AppState, restart: bool) -> Result<SyncResult, String
     Ok(out)
 }
 
-async fn sync_inner(st: &AppState, pool: &PgPool, s: &FleetSettings, restart: bool) -> Result<(SyncResult, Option<String>), String> {
+async fn sync_inner(st: &AppState, tm: &PgPool, pool: &AppDb, s: &FleetSettings, restart: bool) -> Result<(SyncResult, Option<String>), String> {
     let db_err = |e: sqlx::Error| {
         tracing::warn!(error = %e, "Tesla sync: database error");
         "database error".to_string()
@@ -375,8 +377,8 @@ async fn sync_inner(st: &AppState, pool: &PgPool, s: &FleetSettings, restart: bo
     let mut progress = if restart { Progress::default() } else { Progress::load(&st.kv).await };
     let now = Utc::now();
     let start_default = s.backfill_start(now.date_naive()).and_hms_opt(0, 0, 0).map(|n| n.and_utc()).unwrap_or(now);
-    let vins = store::car_vins(pool).await.map_err(db_err)?;
-    let n_cars: i64 = sqlx::query_scalar("SELECT count(*) FROM cars").fetch_one(pool).await.map_err(db_err)?;
+    let vins = store::car_vins(tm).await.map_err(db_err)?;
+    let n_cars: i64 = sqlx::query_scalar("SELECT count(*) FROM cars").fetch_one(tm).await.map_err(db_err)?;
     let c = ctx(st, s);
     let mut res = SyncResult::default();
     let mut err: Option<String> = None;
@@ -433,7 +435,7 @@ async fn sync_inner(st: &AppState, pool: &PgPool, s: &FleetSettings, restart: bo
     // Match / apply everything not applied yet (new bills, late TeslaMate sessions, new FX rates).
     let opts = apply_opts(st, s).await;
     let mut matched = SyncResult::default();
-    process_pending(pool, &opts, &mut matched).await.map_err(db_err)?;
+    process_pending(tm, pool, &opts, &mut matched).await.map_err(db_err)?;
     res.matched = matched.matched;
     res.applied = matched.applied;
     res.unmatched = matched.unmatched;
@@ -463,7 +465,7 @@ pub async fn test(st: &AppState) -> Result<TestResult, FleetError> {
     }
     let v = ctx(st, &s).json(Method::GET, "/api/1/vehicles", None).await?;
     let list = v.get("response").and_then(|r| r.as_array()).cloned().unwrap_or_default();
-    let vins: Vec<String> = match &st.db {
+    let vins: Vec<String> = match st.db() {
         Some(pool) => store::car_vins(pool).await.unwrap_or_default().into_iter().map(|x| x.1).collect(),
         None => vec![],
     };
@@ -525,11 +527,11 @@ pub async fn status(st: &AppState) -> Status {
             .and_then(|v| v.get("n").and_then(|n| n.as_u64()))
             .unwrap_or(0) as u32,
     };
-    let (sessions, span, car_ids) = match &st.db {
-        Some(pool) if st.fleet.ensure_schema(pool, st.cfg.no_migrate).await => (
+    let (sessions, span, car_ids) = match st.pools() {
+        Ok((tm, pool)) if st.fleet.ensure_schema(pool, st.cfg.no_migrate).await => (
             store::counts(pool).await.unwrap_or_default(),
             store::sample_span(pool, None).await.unwrap_or((0, None, None)),
-            store::car_vins(pool).await.unwrap_or_default().into_iter().map(|x| x.0).collect::<Vec<_>>(),
+            store::car_vins(tm).await.unwrap_or_default().into_iter().map(|x| x.0).collect::<Vec<_>>(),
         ),
         _ => (Counts::default(), (0, None, None), vec![]),
     };
@@ -568,7 +570,7 @@ async fn fsd_cursor(st: &AppState, car_id: i64) -> Option<u64> {
 /// Streaming/recording config (once a day per car) and recorded history (every 30 min, or
 /// right after a drive). Errors are recorded in the FSD status.
 pub async fn fsd_history_once(st: &AppState, s: &FleetSettings, force: bool) -> Result<u64, String> {
-    let pool = st.db.as_ref().ok_or("database not configured")?;
+    let (tm, pool) = st.pools().map_err(|_| "database not configured")?;
     if !s.fsd_active() || !configured(st, s) || !st.fleet.ensure_schema(pool, st.cfg.no_migrate).await {
         return Ok(0);
     }
@@ -581,14 +583,14 @@ pub async fn fsd_history_once(st: &AppState, s: &FleetSettings, force: bool) -> 
         f.last_history_run = Some(Instant::now());
         f.history_due = false;
     });
-    let res = fsd_history_inner(st, pool, s, &f).await;
+    let res = fsd_history_inner(st, tm, pool, s, &f).await;
     if let Err(e) = &res {
         st.fleet.set_fsd(|f| f.last_error = Some(e.clone()));
     }
     res
 }
 
-async fn fsd_history_inner(st: &AppState, pool: &PgPool, s: &FleetSettings, f: &FsdState) -> Result<u64, String> {
+async fn fsd_history_inner(st: &AppState, tm: &PgPool, pool: &AppDb, s: &FleetSettings, f: &FsdState) -> Result<u64, String> {
     let db_err = |e: sqlx::Error| {
         tracing::warn!(error = %e, "FSD samples: database error");
         "database error while storing FSD samples".to_string()
@@ -596,7 +598,7 @@ async fn fsd_history_inner(st: &AppState, pool: &PgPool, s: &FleetSettings, f: &
     let c = ctx(st, s);
     let today = Utc::now().date_naive();
     let mut stored = 0;
-    for (car_id, vin) in store::car_vins(pool).await.map_err(db_err)? {
+    for (car_id, vin) in store::car_vins(tm).await.map_err(db_err)? {
         if f.configured.get(&car_id) != Some(&today) {
             match teslemetry::ensure_config(&c, &vin).await {
                 Ok(()) => st.fleet.set_fsd(|f| {
@@ -642,7 +644,7 @@ pub fn backoff(failures: u32) -> Duration {
 
 /// One car's live stream: reconnects (resuming from the cursor) until `stop` is set, with
 /// backoff for real drops. Long-lived connections (`egress::external_stream`).
-async fn car_stream(st: AppState, pool: PgPool, car_id: i64, vin: String, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+async fn car_stream(st: AppState, pool: AppDb, car_id: i64, vin: String, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) {
     use std::sync::atomic::Ordering;
     let mut failures = 0u32;
     while !stop.load(Ordering::SeqCst) {
@@ -700,9 +702,9 @@ pub async fn run_fsd_stream(st: AppState) {
         tasks.retain(|_, (_, h)| !h.is_finished());
         let s = FleetSettings::load(&st.kv).await;
         let active = s.fsd_active() && configured(&st, &s) && egress::internet_access();
-        let pool = st.db.clone().filter(|_| active);
-        let ready = match &pool {
-            Some(p) => st.fleet.ensure_schema(p, st.cfg.no_migrate).await,
+        let pools = st.db().cloned().zip(st.app_db.clone()).filter(|_| active);
+        let ready = match &pools {
+            Some((_, p)) => st.fleet.ensure_schema(p, st.cfg.no_migrate).await,
             None => false,
         };
         if !ready {
@@ -713,8 +715,8 @@ pub async fn run_fsd_stream(st: AppState) {
             tokio::time::sleep(Duration::from_secs(30)).await;
             continue;
         }
-        let pool = pool.expect("checked");
-        for (car_id, vin) in store::car_vins(&pool).await.unwrap_or_default() {
+        let (tm, pool) = pools.expect("checked");
+        for (car_id, vin) in store::car_vins(&tm).await.unwrap_or_default() {
             let driving = st.live.get(car_id).await.and_then(|l| l.state).is_some_and(|s| s == "driving");
             if driving {
                 last_driving.insert(car_id, Instant::now());
@@ -750,9 +752,9 @@ pub async fn run_background(st: AppState) {
     tokio::time::sleep(Duration::from_secs(25)).await;
     loop {
         let s = FleetSettings::load_synced(&st.kv).await;
-        if s.provider != ProviderId::None && configured(&st, &s) && egress::internet_access() && st.db.is_some() {
+        if s.provider != ProviderId::None && configured(&st, &s) && egress::internet_access() && st.db().is_some() {
             let progress = Progress::load(&st.kv).await;
-            let car_ids: Vec<i64> = match &st.db {
+            let car_ids: Vec<i64> = match st.db() {
                 Some(p) => store::car_vins(p).await.unwrap_or_default().into_iter().map(|x| x.0).collect(),
                 None => vec![],
             };
@@ -827,10 +829,10 @@ async fn drive_rows(pool: &PgPool, car_id: Option<i64>, drive_id: Option<i64>, f
 
 /// FSD share of one drive (`None` when the drive does not exist).
 pub async fn drive_fsd(st: &AppState, drive_id: i64) -> Result<Option<DriveFsd>, sqlx::Error> {
-    let pool = st.pool().map_err(|_| sqlx::Error::PoolClosed)?;
-    let Some((car_id, d)) = drive_rows(pool, None, Some(drive_id), None, None).await?.into_iter().next() else {
+    let (tm, pool) = st.pools().map_err(|_| sqlx::Error::PoolClosed)?;
+    let Some((car_id, d)) = drive_rows(tm, None, Some(drive_id), None, None).await?.into_iter().next() else {
         // Unfinished drives exist too: report "not available" rather than 404.
-        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM drives WHERE id = $1)").bind(drive_id).fetch_one(pool).await?;
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM drives WHERE id = $1)").bind(drive_id).fetch_one(tm).await?;
         return Ok(exists.then(|| empty_drive(drive_id)));
     };
     if !st.fleet.ensure_schema(pool, st.cfg.no_migrate).await {
@@ -849,7 +851,7 @@ pub async fn drive_fsd(st: &AppState, drive_id: i64) -> Result<Option<DriveFsd>,
     let segments = if in_drive.is_empty() {
         vec![]
     } else {
-        let path: Vec<(i64, f64, f64)> = crate::db::drives::path(pool, drive_id).await?.into_iter().map(|p| (p.2, p.0, p.1)).collect();
+        let path: Vec<(i64, f64, f64)> = crate::db::drives::path(tm, drive_id).await?.into_iter().map(|p| (p.2, p.0, p.1)).collect();
         fsd::segments(&path, &in_drive)
     };
     Ok(Some(DriveFsd {
@@ -927,7 +929,7 @@ pub async fn summary(st: &AppState, car_id: i64, from: Option<DateTime<Utc>>, to
         covered_drives: 0,
         drives: vec![],
     };
-    let pool = st.pool().map_err(|_| sqlx::Error::PoolClosed)?;
+    let (tm, pool) = st.pools().map_err(|_| sqlx::Error::PoolClosed)?;
     if !st.fleet.ensure_schema(pool, st.cfg.no_migrate).await {
         return Ok(out);
     }
@@ -940,7 +942,7 @@ pub async fn summary(st: &AppState, car_id: i64, from: Option<DateTime<Utc>>, to
     out.last_sample = last.map(Ts);
     let Some(first) = first else { return Ok(out) };
     let lower = from.map_or(first, |f| f.max(first));
-    let drives = drive_rows(pool, Some(car_id), None, Some(lower), to).await?;
+    let drives = drive_rows(tm, Some(car_id), None, Some(lower), to).await?;
     if drives.is_empty() {
         return Ok(out);
     }

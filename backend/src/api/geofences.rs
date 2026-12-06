@@ -17,14 +17,16 @@ use crate::{
 /// All geofences with usage stats and tariffs.
 #[utoipa::path(get, path = "/api/v1/geofences", tag = "geofences", responses((status = 200, description = "Geofences", body = Vec<Geofence>)))]
 pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<Geofence>>> {
-    Ok(Json(geofences::list(st.pool()?).await?))
+    let (pool, app) = st.pools()?;
+    Ok(Json(geofences::list(pool, app).await?))
 }
 
 /// Create a geofence (in TeslaMate's table).
 #[utoipa::path(post, path = "/api/v1/geofences", tag = "geofences", request_body = GeofenceInput, responses((status = 201, description = "Created", body = Geofence)))]
 pub async fn create(State(st): State<AppState>, ApiJson(i): ApiJson<GeofenceInput>) -> ApiResult<(StatusCode, Json<Geofence>)> {
     i.validate().map_err(AppError::bad_request)?;
-    Ok((StatusCode::CREATED, Json(geofences::create(st.pool()?, &i).await?)))
+    let (pool, app) = st.pools()?;
+    Ok((StatusCode::CREATED, Json(geofences::create(pool, app, &i).await?)))
 }
 
 /// Update a geofence.
@@ -38,7 +40,8 @@ pub async fn create(State(st): State<AppState>, ApiJson(i): ApiJson<GeofenceInpu
 )]
 pub async fn update(State(st): State<AppState>, Id(id): Id, ApiJson(i): ApiJson<GeofenceInput>) -> ApiResult<Json<Geofence>> {
     i.validate().map_err(AppError::bad_request)?;
-    geofences::update(st.pool()?, id, &i).await?.map(Json).ok_or_else(|| AppError::not_found("no such geofence"))
+    let (pool, app) = st.pools()?;
+    geofences::update(pool, app, id, &i).await?.map(Json).ok_or_else(|| AppError::not_found("no such geofence"))
 }
 
 /// Delete a geofence.
@@ -50,7 +53,8 @@ pub async fn update(State(st): State<AppState>, Id(id): Id, ApiJson(i): ApiJson<
     responses((status = 204, description = "Deleted"), (status = 404, description = "No such geofence", body = crate::error::ErrorBody))
 )]
 pub async fn delete(State(st): State<AppState>, Id(id): Id) -> ApiResult<StatusCode> {
-    if geofences::delete(st.pool()?, id).await? {
+    let (pool, app) = st.pools()?;
+    if geofences::delete(pool, app, id).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(AppError::not_found("no such geofence"))
@@ -91,11 +95,11 @@ pub struct RecalcBody {
     responses((status = 200, description = "Result", body = RecalcResult), (status = 404, description = "No such geofence", body = crate::error::ErrorBody))
 )]
 pub async fn recalculate(State(st): State<AppState>, Id(id): Id, ApiJson(b): ApiJson<RecalcBody>) -> ApiResult<Json<RecalcResult>> {
-    let pool = st.pool()?;
+    let (pool, app) = st.pools()?;
     let rk = db::range_kind(pool).await?;
-    let tables = st.tariffs.ensure_schema(pool, st.cfg.no_migrate).await;
+    let tables = st.tariffs.ensure_schema(app, st.cfg.no_migrate).await;
     let opts = RecalcOptions { dry_run: b.dry_run, only_empty: b.only_empty, overwrite_manual: b.overwrite_manual };
-    geofences::recalculate(pool, rk, id, opts, tables)
+    geofences::recalculate(pool, app, rk, id, opts, tables)
         .await?
         .map(Json)
         .ok_or_else(|| AppError::not_found("no such geofence"))
@@ -103,9 +107,9 @@ pub async fn recalculate(State(st): State<AppState>, Id(id): Id, ApiJson(b): Api
 
 // ------------------------------------------------------------ tariffs
 
-async fn tariff_pool(st: &AppState) -> ApiResult<&sqlx::PgPool> {
-    let pool = st.pool()?;
-    if !st.tariffs.ensure_schema(pool, st.cfg.no_migrate).await {
+async fn tariff_pool(st: &AppState) -> ApiResult<(&sqlx::PgPool, &crate::appdb::AppDb)> {
+    let pool = st.pools()?;
+    if !st.tariffs.ensure_schema(pool.1, st.cfg.no_migrate).await {
         return Err(AppError::new(StatusCode::SERVICE_UNAVAILABLE, "tariffs_unavailable", "the tariff tables are not available"));
     }
     Ok(pool)
@@ -120,8 +124,8 @@ async fn tariff_pool(st: &AppState) -> ApiResult<&sqlx::PgPool> {
     responses((status = 200, description = "Tariff", body = GeofenceTariff), (status = 404, description = "No schedule", body = crate::error::ErrorBody))
 )]
 pub async fn get_tariff(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<GeofenceTariff>> {
-    let pool = tariff_pool(&st).await?;
-    crate::tariff::store::get(pool, id).await?.map(Json).ok_or_else(|| AppError::not_found("no schedule for this geofence"))
+    let (_, app) = tariff_pool(&st).await?;
+    crate::tariff::store::get(app, id).await?.map(Json).ok_or_else(|| AppError::not_found("no schedule for this geofence"))
 }
 
 #[derive(Deserialize, utoipa::ToSchema, garde::Validate)]
@@ -145,8 +149,8 @@ pub struct TariffBody {
 )]
 pub async fn put_tariff(State(st): State<AppState>, Id(id): Id, ApiJson(b): ApiJson<TariffBody>) -> ApiResult<Json<GeofenceTariff>> {
     b.schedule.validate().map_err(AppError::bad_request)?;
-    let pool = tariff_pool(&st).await?;
-    let t = crate::tariff::store::set(pool, id, b.enabled, &b.schedule).await?.ok_or_else(|| AppError::not_found("no such geofence"))?;
+    let (pool, app) = tariff_pool(&st).await?;
+    let t = crate::tariff::store::set(pool, app, id, b.enabled, &b.schedule).await?.ok_or_else(|| AppError::not_found("no such geofence"))?;
     if t.enabled {
         st.tariffs.wake();
     }
@@ -162,8 +166,8 @@ pub async fn put_tariff(State(st): State<AppState>, Id(id): Id, ApiJson(b): ApiJ
     responses((status = 204, description = "Deleted"), (status = 404, description = "No schedule", body = crate::error::ErrorBody))
 )]
 pub async fn delete_tariff(State(st): State<AppState>, Id(id): Id) -> ApiResult<StatusCode> {
-    let pool = tariff_pool(&st).await?;
-    if crate::tariff::store::delete(pool, id).await? {
+    let (pool, app) = tariff_pool(&st).await?;
+    if crate::tariff::store::delete(pool, app, id).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(AppError::not_found("no schedule for this geofence"))

@@ -9,6 +9,9 @@
 //!   `aperture.cost_sources(source = 'schedule')`; manual costs are left alone
 //!   unless the caller asks to overwrite them.
 //! * [`run_background`] prices finished sessions in scheduled geofences.
+//!
+//! `aperture.*` lives in Aperture's database ([`AppDb`]), the geofence and session rows in
+//! TeslaMate's: nothing here joins the two; writes to both go through [`Tx2`].
 
 use std::{
     collections::{HashMap, HashSet},
@@ -17,7 +20,7 @@ use std::{
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction, postgres::PgRow};
+use sqlx::{PgConnection, PgPool, Row, postgres::PgRow};
 use tokio::sync::{Notify, OnceCell};
 
 use super::{
@@ -25,6 +28,7 @@ use super::{
     session::{ChargeSample, SessionCost, SessionInput, price_session},
 };
 use crate::{
+    appdb::{AppDb, CommitOrder, Tx2},
     db::{
         RangeKind,
         charges::{self, ChargeCostInfo, ChargeFilter, ChargeSummary},
@@ -53,14 +57,12 @@ const DDL: &[&str] = &[
         cost numeric(14,2))",
 ];
 
-pub async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
-    for q in DDL {
-        sqlx::query(*q).execute(pool).await?;
-    }
+pub async fn ensure_schema(app: &AppDb) -> Result<(), sqlx::Error> {
+    crate::db::run_ddl(app.pg(), DDL).await?;
     Ok(())
 }
 
-/// Whether `aperture.geofence_tariffs` exists (safe inside a transaction).
+/// Whether `aperture.geofence_tariffs` exists (safe inside a transaction; Aperture's side).
 pub async fn table_exists(conn: &mut PgConnection) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT to_regclass('aperture.geofence_tariffs') IS NOT NULL").fetch_one(conn).await
 }
@@ -78,7 +80,8 @@ impl Tariffs {
     }
 
     /// Creates the tables once (unless `no_migrate`). Returns whether they are usable.
-    pub async fn ensure_schema(&self, pool: &PgPool, no_migrate: bool) -> bool {
+    pub async fn ensure_schema(&self, app: &AppDb, no_migrate: bool) -> bool {
+        let pool = app.pg();
         *self
             .schema
             .get_or_init(|| async {
@@ -86,7 +89,7 @@ impl Tariffs {
                     return sqlx::query("SELECT 1 FROM aperture.geofence_tariffs LIMIT 1").execute(pool).await.is_ok()
                         && sqlx::query("SELECT 1 FROM aperture.cost_sources LIMIT 1").execute(pool).await.is_ok();
                 }
-                match ensure_schema(pool).await {
+                match ensure_schema(app).await {
                     Ok(()) => true,
                     Err(e) => {
                         tracing::warn!(error = %e, "could not create tariff tables; time-of-use pricing is unavailable");
@@ -145,21 +148,21 @@ fn read(r: &PgRow) -> Result<GeofenceTariff, sqlx::Error> {
     })
 }
 
-pub async fn get(pool: &PgPool, geofence_id: i64) -> Result<Option<GeofenceTariff>, sqlx::Error> {
-    sqlx::query(crate::sqlf!("{SELECT} WHERE geofence_id = $1")).bind(geofence_id).fetch_optional(pool).await?.as_ref().map(read).transpose()
+pub async fn get(app: &AppDb, geofence_id: i64) -> Result<Option<GeofenceTariff>, sqlx::Error> {
+    sqlx::query(crate::sqlf!("{SELECT} WHERE geofence_id = $1")).bind(geofence_id).fetch_optional(app.pg()).await?.as_ref().map(read).transpose()
 }
 
 /// Every saved schedule by geofence id; empty when the table is missing.
-pub async fn all(pool: &PgPool) -> HashMap<i64, GeofenceTariff> {
-    match sqlx::query(SELECT).fetch_all(pool).await {
+pub async fn all(app: &AppDb) -> HashMap<i64, GeofenceTariff> {
+    match sqlx::query(SELECT).fetch_all(app.pg()).await {
         Ok(rows) => rows.iter().filter_map(|r| read(r).ok()).map(|t| (t.geofence_id, t)).collect(),
         Err(_) => HashMap::new(),
     }
 }
 
 /// The enabled schedule of a geofence, if any (`None` also when the table is missing).
-pub async fn enabled_schedule(pool: &PgPool, geofence_id: i64) -> Option<RateSchedule> {
-    get(pool, geofence_id).await.ok().flatten().filter(|t| t.enabled).map(|t| t.schedule)
+pub async fn enabled_schedule(app: &AppDb, geofence_id: i64) -> Option<RateSchedule> {
+    get(app, geofence_id).await.ok().flatten().filter(|t| t.enabled).map(|t| t.schedule)
 }
 
 async fn flat_for_update(tx: &mut PgConnection, geofence_id: i64) -> Result<Option<FlatTariff>, sqlx::Error> {
@@ -206,27 +209,25 @@ async fn restore_flat(tx: &mut PgConnection, geofence_id: i64, f: &FlatTariff) -
 /// * on: TeslaMate's flat tariff is recorded in `saved_flat` (a newer flat
 ///   price set in TeslaMate replaces the recorded one) and cleared on the geofence.
 /// * off: the recorded flat tariff is restored.
-pub async fn set_in(
-    tx: &mut Transaction<'_, Postgres>,
-    geofence_id: i64,
-    enabled: bool,
-    schedule: &RateSchedule,
-) -> Result<Option<()>, sqlx::Error> {
-    let Some(flat) = flat_for_update(tx, geofence_id).await? else { return Ok(None) };
+///
+/// Locks the geofence (TeslaMate's side) before the schedule row (Aperture's side), like
+/// every other caller. Commit with [`set_commit_order`].
+pub async fn set_in(tx: &mut Tx2, geofence_id: i64, enabled: bool, schedule: &RateSchedule) -> Result<Option<()>, sqlx::Error> {
+    let Some(flat) = flat_for_update(tx.tm(), geofence_id).await? else { return Ok(None) };
     let cur: Option<(bool, Option<serde_json::Value>)> =
         sqlx::query_as("SELECT enabled, saved_flat FROM aperture.geofence_tariffs WHERE geofence_id = $1 FOR UPDATE")
             .bind(geofence_id)
-            .fetch_optional(&mut **tx)
+            .fetch_optional(tx.app())
             .await?;
     let was_enabled = cur.as_ref().is_some_and(|c| c.0);
     let recorded: Option<FlatTariff> = cur.and_then(|c| c.1).and_then(|v| serde_json::from_value(v).ok());
     let saved = if enabled {
         let keep = if was_enabled && !flat.is_priced() { recorded.clone() } else { None };
-        clear_flat(tx, geofence_id).await?;
+        clear_flat(tx.tm(), geofence_id).await?;
         Some(keep.unwrap_or(flat))
     } else {
         if was_enabled && let Some(f) = &recorded {
-            restore_flat(tx, geofence_id, f).await?;
+            restore_flat(tx.tm(), geofence_id, f).await?;
         }
         None
     };
@@ -243,27 +244,39 @@ pub async fn set_in(
     .bind(schedule)
     .bind(enabled)
     .bind(saved.map(|f| serde_json::to_value(f).unwrap_or_default()))
-    .execute(&mut **tx)
+    .execute(tx.app())
     .await?;
     Ok(Some(()))
 }
 
-/// [`set_in`] in its own transaction, returning the stored tariff.
-pub async fn set(pool: &PgPool, geofence_id: i64, enabled: bool, schedule: &RateSchedule) -> Result<Option<GeofenceTariff>, sqlx::Error> {
-    let mut tx = pool.begin().await?;
+/// With two databases: switching a schedule **on** moves the flat tariff from the geofence
+/// into `saved_flat`, so Aperture's side commits first (a crash in between leaves the flat
+/// price on the geofence and a copy in `saved_flat`: nothing lost, the next save or geofence
+/// edit tidies it). Switching **off** restores the flat tariff, so TeslaMate's side commits
+/// first (a crash leaves the schedule enabled with the flat price already back; `restore_flat`
+/// never overwrites a price, so repeating it is harmless).
+pub fn set_commit_order(enabled: bool) -> CommitOrder {
+    if enabled { CommitOrder::AppFirst } else { CommitOrder::TmFirst }
+}
+
+/// [`set_in`] in its own transaction(s), returning the stored tariff.
+pub async fn set(tm: &PgPool, app: &AppDb, geofence_id: i64, enabled: bool, schedule: &RateSchedule) -> Result<Option<GeofenceTariff>, sqlx::Error> {
+    let mut tx = Tx2::begin(tm, app).await?;
     if set_in(&mut tx, geofence_id, enabled, schedule).await?.is_none() {
         return Ok(None);
     }
-    tx.commit().await?;
-    get(pool, geofence_id).await
+    tx.commit(set_commit_order(enabled)).await?;
+    get(app, geofence_id).await
 }
 
 /// Deletes the schedule (restoring the flat tariff if it was enabled). Returns false if there was none.
-pub async fn delete(pool: &PgPool, geofence_id: i64) -> Result<bool, sqlx::Error> {
-    let mut tx = pool.begin().await?;
+pub async fn delete(tm: &PgPool, app: &AppDb, geofence_id: i64) -> Result<bool, sqlx::Error> {
+    let mut tx = Tx2::begin(tm, app).await?;
+    // Geofence first, then the schedule row (the lock order of `set_in`).
+    let _ = flat_for_update(tx.tm(), geofence_id).await?;
     let Some(t) = sqlx::query(crate::sqlf!("{SELECT} WHERE geofence_id = $1 FOR UPDATE"))
         .bind(geofence_id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(tx.app())
         .await?
         .as_ref()
         .map(read)
@@ -274,40 +287,42 @@ pub async fn delete(pool: &PgPool, geofence_id: i64) -> Result<bool, sqlx::Error
     if t.enabled {
         set_in(&mut tx, geofence_id, false, &t.schedule).await?;
     }
-    sqlx::query("DELETE FROM aperture.geofence_tariffs WHERE geofence_id = $1").bind(geofence_id).execute(&mut *tx).await?;
-    tx.commit().await?;
+    sqlx::query("DELETE FROM aperture.geofence_tariffs WHERE geofence_id = $1").bind(geofence_id).execute(tx.app()).await?;
+    // Flat tariff restored first: a crash leaves the (disabled-in-effect) row, deleted on retry.
+    tx.commit(CommitOrder::TmFirst).await?;
     Ok(true)
 }
 
 /// Called after a geofence PUT inside its transaction: while a schedule is
 /// enabled, flat prices from the input go to `saved_flat` (not the geofence).
-pub async fn after_geofence_update(tx: &mut Transaction<'_, Postgres>, geofence_id: i64) -> Result<(), sqlx::Error> {
-    if !table_exists(tx).await? {
+/// The caller commits with [`CommitOrder::AppFirst`] (the price moves into Aperture's side).
+pub async fn after_geofence_update(tx: &mut Tx2, geofence_id: i64) -> Result<(), sqlx::Error> {
+    if !table_exists(tx.app()).await? {
         return Ok(());
     }
     let enabled: Option<bool> = sqlx::query_scalar("SELECT enabled FROM aperture.geofence_tariffs WHERE geofence_id = $1 FOR UPDATE")
         .bind(geofence_id)
-        .fetch_optional(&mut **tx)
+        .fetch_optional(tx.app())
         .await?;
     if enabled != Some(true) {
         return Ok(());
     }
-    let Some(flat) = flat_for_update(tx, geofence_id).await? else { return Ok(()) };
+    let Some(flat) = flat_for_update(tx.tm(), geofence_id).await? else { return Ok(()) };
     if flat.is_priced() {
         sqlx::query("UPDATE aperture.geofence_tariffs SET saved_flat = $2, updated_at = now() WHERE geofence_id = $1")
             .bind(geofence_id)
             .bind(serde_json::to_value(&flat).unwrap_or_default())
-            .execute(&mut **tx)
+            .execute(tx.app())
             .await?;
-        clear_flat(tx, geofence_id).await?;
+        clear_flat(tx.tm(), geofence_id).await?;
     }
     Ok(())
 }
 
 /// Called when a geofence is deleted inside its transaction.
-pub async fn forget_in(tx: &mut Transaction<'_, Postgres>, geofence_id: i64) -> Result<(), sqlx::Error> {
-    if table_exists(tx).await? {
-        sqlx::query("DELETE FROM aperture.geofence_tariffs WHERE geofence_id = $1").bind(geofence_id).execute(&mut **tx).await?;
+pub async fn forget_in(tx: &mut Tx2, geofence_id: i64) -> Result<(), sqlx::Error> {
+    if table_exists(tx.app()).await? {
+        sqlx::query("DELETE FROM aperture.geofence_tariffs WHERE geofence_id = $1").bind(geofence_id).execute(tx.app()).await?;
     }
     Ok(())
 }
@@ -353,11 +368,11 @@ pub fn price_charge(schedule: &RateSchedule, c: &ChargeSummary, info: &ChargeCos
 }
 
 /// The live breakdown of a session whose geofence has an enabled schedule.
-pub async fn breakdown(pool: &PgPool, rk: RangeKind, charge_id: i64) -> Result<Option<SessionCost>, sqlx::Error> {
+pub async fn breakdown(pool: &PgPool, app: &AppDb, rk: RangeKind, charge_id: i64) -> Result<Option<SessionCost>, sqlx::Error> {
     let f = ChargeFilter { charge_id: Some(charge_id), ..Default::default() };
     let Some((c, info)) = charges::all_with_cost_info(pool, rk, &f).await?.into_iter().next() else { return Ok(None) };
     let Some(gid) = c.place.geofence_id else { return Ok(None) };
-    let Some(schedule) = enabled_schedule(pool, gid).await else { return Ok(None) };
+    let Some(schedule) = enabled_schedule(app, gid).await else { return Ok(None) };
     let samples = samples_for(pool, &[charge_id]).await?;
     Ok(Some(price_charge(&schedule, &c, &info, samples.get(&charge_id).map(Vec::as_slice).unwrap_or(&[]))))
 }
@@ -368,13 +383,13 @@ fn same_money(a: f64, b: f64) -> bool {
 
 /// Sessions among `items` whose current cost was set by hand or billed by Tesla (and not
 /// changed since): recalculation leaves them alone unless told to overwrite.
-pub async fn manual_ids(pool: &PgPool, items: &[(i64, Option<f64>)]) -> Result<HashSet<i64>, sqlx::Error> {
+pub async fn manual_ids(app: &AppDb, items: &[(i64, Option<f64>)]) -> Result<HashSet<i64>, sqlx::Error> {
     let ids: Vec<i64> = items.iter().map(|x| x.0).collect();
     let rows: Vec<(i64, Option<f64>)> = sqlx::query_as(
         "SELECT charge_id, cost::float8 FROM aperture.cost_sources WHERE charge_id = ANY($1) AND source IN ('manual', 'tesla')",
     )
             .bind(&ids)
-            .fetch_all(pool)
+            .fetch_all(app.pg())
             .await?;
     let cur: HashMap<i64, Option<f64>> = items.iter().copied().collect();
     Ok(rows
@@ -407,15 +422,26 @@ pub async fn record_schedule_source(conn: &mut PgConnection, charge_id: i64, cos
 /// One background pass: finished sessions in geofences with an enabled
 /// schedule, `cost IS NULL`, ending after the schedule was enabled. Writes
 /// only while the cost is still NULL. Returns how many were priced.
-pub async fn price_pending(pool: &PgPool, rk: RangeKind) -> Result<u32, sqlx::Error> {
+///
+/// The enabled schedules come from Aperture's database, the sessions from TeslaMate's
+/// (passed as arrays: no cross-database join).
+pub async fn price_pending(pool: &PgPool, app: &AppDb, rk: RangeKind) -> Result<u32, sqlx::Error> {
+    let enabled: Vec<(i64, Option<DateTime<Utc>>)> =
+        sqlx::query_as("SELECT geofence_id, enabled_at FROM aperture.geofence_tariffs WHERE enabled").fetch_all(app.pg()).await?;
+    if enabled.is_empty() {
+        return Ok(0);
+    }
+    let (gids, since): (Vec<i64>, Vec<Option<DateTime<Utc>>>) = enabled.into_iter().unzip();
     let pending: Vec<(i64, i64)> = sqlx::query_as(
         "SELECT cp.id::int8, cp.geofence_id::int8 FROM charging_processes cp \
-         JOIN aperture.geofence_tariffs t ON t.geofence_id = cp.geofence_id AND t.enabled \
+         JOIN UNNEST($2::int8[], $3::timestamptz[]) AS t(geofence_id, enabled_at) ON t.geofence_id = cp.geofence_id \
          WHERE cp.cost IS NULL AND cp.end_date IS NOT NULL \
            AND cp.end_date >= (t.enabled_at AT TIME ZONE 'UTC') \
          ORDER BY cp.end_date LIMIT $1",
     )
     .bind(SESSIONS_PER_RUN)
+    .bind(&gids)
+    .bind(&since)
     .fetch_all(pool)
     .await?;
     if pending.is_empty() {
@@ -429,22 +455,25 @@ pub async fn price_pending(pool: &PgPool, rk: RangeKind) -> Result<u32, sqlx::Er
     for (c, info) in rows {
         let Some(gid) = c.place.geofence_id else { continue };
         if let std::collections::hash_map::Entry::Vacant(e) = schedules.entry(gid) {
-            e.insert(enabled_schedule(pool, gid).await);
+            e.insert(enabled_schedule(app, gid).await);
         }
         let Some(Some(schedule)) = schedules.get(&gid) else { continue };
         let priced = price_charge(schedule, &c, &info, samples.get(&c.id).map(Vec::as_slice).unwrap_or(&[]));
         let Some(cost) = priced.total else { continue };
-        let mut tx = pool.begin().await?;
+        let mut tx = Tx2::begin(pool, app).await?;
         let r = sqlx::query("UPDATE charging_processes SET cost = $1::numeric WHERE id = $2 AND cost IS NULL")
             .bind(cost)
             .bind(c.id)
-            .execute(&mut *tx)
+            .execute(tx.tm())
             .await?;
         if r.rows_affected() == 1 {
-            record_schedule_source(&mut tx, c.id, Some(cost)).await?;
+            record_schedule_source(tx.app(), c.id, Some(cost)).await?;
             n += 1;
         }
-        tx.commit().await?;
+        // Source first: a crash in between leaves `cost_sources` saying `schedule` with the cost
+        // still NULL. Readers trust a source only while it equals the cost, and the next run
+        // prices the session again (same result), so the job stays idempotent.
+        tx.commit(CommitOrder::AppFirst).await?;
     }
     Ok(n)
 }
@@ -453,11 +482,11 @@ pub async fn price_pending(pool: &PgPool, rk: RangeKind) -> Result<u32, sqlx::Er
 pub async fn run_background(st: crate::AppState) {
     tokio::time::sleep(Duration::from_secs(20)).await;
     loop {
-        if let Some(pool) = st.db.as_ref()
-            && st.tariffs.ensure_schema(pool, st.cfg.no_migrate).await
+        if let (Some(pool), Some(app)) = (st.db(), st.app_db.as_ref())
+            && st.tariffs.ensure_schema(app, st.cfg.no_migrate).await
         {
             let rk = crate::db::range_kind(pool).await.unwrap_or(RangeKind::Rated);
-            match price_pending(pool, rk).await {
+            match price_pending(pool, app, rk).await {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(sessions = n, "priced sessions from time-of-use schedules"),
                 Err(e) => tracing::warn!(error = %e, "time-of-use pricing run failed"),

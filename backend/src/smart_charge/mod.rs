@@ -388,12 +388,12 @@ pub async fn gather(st: &AppState, car_id: i64) -> Inputs {
     let mut capacity = None;
     let mut geofence = None;
     let mut last_kw = None;
-    if let Some(pool) = &st.db {
+    if let Some(pool) = st.db() {
         if live.is_none() {
             live = db::state::fallback(pool, car_id).await.ok().flatten();
         }
         // The VIN profile's nominal capacity (offline spec table), else the estimate from past charges.
-        capacity = match crate::vehicle::profile(pool, car_id).await.ok().flatten().and_then(|p| p.nominal_capacity_kwh()).filter(|c| *c > 0.0) {
+        capacity = match crate::vehicle::profile(pool, st.app_db.as_ref(), car_id).await.ok().flatten().and_then(|p| p.nominal_capacity_kwh()).filter(|c| *c > 0.0) {
             Some(c) => Some((c, CapacitySource::Profile)),
             None => db::charges::battery_capacity_kwh(pool, car_id).await.ok().flatten().map(|c| (c, CapacitySource::Estimate)),
         };
@@ -401,7 +401,8 @@ pub async fn gather(st: &AppState, car_id: i64) -> Inputs {
             && let Some(l) = &live
         {
             if let (Some(lat), Some(lon)) = (l.latitude, l.longitude)
-                && let Ok(fences) = db::geofences::list(pool).await
+                && let Some(app) = st.app_db.as_ref()
+                && let Ok(fences) = db::geofences::list(pool, app).await
             {
                 geofence = containing_geofence(&fences, lat, lon)
                     .or_else(|| l.geofence.as_ref().and_then(|n| fences.iter().find(|g| &g.name == n)).map(|g| GeofenceRef { id: g.id, name: g.name.clone() }));

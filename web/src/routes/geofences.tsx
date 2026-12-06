@@ -6,7 +6,7 @@ import type { PickingInfo } from '@deck.gl/core'
 import { Calculator, CursorPointer, FloppyDisk, MapPin, Plus, SystemRestart, Trash, WarningTriangle, Xmark } from 'iconoir-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
-import { useDeleteGeofence, useGeofences, useSaveGeofence } from '@/api/queries'
+import { useDataSource, useDeleteGeofence, useGeofences, useSaveGeofence } from '@/api/queries'
 import type { CostSegment, Geofence, GeofenceInput, GeofenceTariff, RateSchedule, RecalcResult } from '@/api/types'
 import { useApp } from '@/hooks/app'
 import { MapView, boundsOf, circlePolygon, haversineM, type MapHandle } from '@/components/map/MapView'
@@ -90,6 +90,7 @@ function GeofencesPage() {
   const [draftState, setDraft] = useState<Draft | null>(null)
   // View-only mode: places can be looked at, never edited (no editor, no impact preview, no saves).
   const viewOnly = useViewOnly()
+  const mirror = useDataSource() === 'teslamateapi'
   const draft = viewOnly ? null : draftState
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [recalcFor, setRecalcFor] = useState<RecalcTarget | null>(null)
@@ -248,7 +249,12 @@ function GeofencesPage() {
     <div ref={holder} className="space-y-10">
       <PageHeader
         title="Geofences"
-        subtitle="Name places and set what charging there costs."
+        eyebrow={mirror ? 'Aperture only' : undefined}
+        subtitle={
+          mirror
+            ? 'Name places and set what charging there costs. These stay in Aperture: TeslaMateApi can’t share geofences with your TeslaMate yet.'
+            : 'Name places and set what charging there costs.'
+        }
         actions={
           viewOnly ? (
             <ViewOnlyNote>View-only: places can't be edited</ViewOnlyNote>
@@ -418,7 +424,7 @@ function Editor({
   const set = (patch: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...patch } : d))
   const i = impact.data
   return (
-    <Card className="space-y-5 p-6">
+    <Card className="space-y-5 p-4 sm:p-6">
       <div className="flex items-center justify-between">
         <div className="text-[21px] font-semibold tracking-[-0.015em]">{draft.id != null ? 'Edit geofence' : 'New geofence'}</div>
         <button type="button" onClick={onCancel} className="rounded-lg p-1 text-muted hover:bg-sunken hover:text-fg" aria-label="Close editor">

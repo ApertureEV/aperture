@@ -43,3 +43,17 @@ pub fn read_secrets(state_dir: &Path) -> String {
 pub fn write_legacy(state_dir: &Path, content: &str) {
     std::fs::write(state_dir.join("secrets.env"), content).unwrap();
 }
+
+/// Aperture's own database for a test (docs/API.md "Aperture's database"):
+/// `TEST_APP_DATABASE_URL` (the separate-database layout, the default deployment), or the
+/// TeslaMate pool itself (legacy layout) when that is unset or `TEST_DB_LAYOUT=legacy`.
+pub async fn app_db(tm: &sqlx::PgPool) -> aperture::appdb::AppDb {
+    use aperture::appdb::AppDb;
+    let legacy = std::env::var("TEST_DB_LAYOUT").is_ok_and(|v| v == "legacy");
+    match std::env::var("TEST_APP_DATABASE_URL").ok().filter(|_| !legacy) {
+        Some(url) => AppDb::separate(
+            sqlx::postgres::PgPoolOptions::new().max_connections(3).connect(&url).await.expect("connect TEST_APP_DATABASE_URL"),
+        ),
+        None => AppDb::shared(tm.clone()),
+    }
+}

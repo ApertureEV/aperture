@@ -17,13 +17,22 @@ export function DriveActivityCard({ stats, bucket, units, loading }: { stats: Dr
   const view = useMemo(() => (stats ? activityView(stats, bucket, units, metric) : null), [stats, bucket, units, metric])
   const option = useMemo(() => (view ? bucketMetricOption(t, view.metric) : null), [t, view])
   const empty = !stats?.buckets.length || (view != null && view.summary.count === 0)
+  // Drives exist but none has energy: say so, and keep a way back (the tabs hide while empty).
+  const noEnergy = empty && !!stats?.buckets.length && metric !== 'distance'
   return (
     <ChartCard
       title="Activity"
       subtitle={`${metric === 'distance' ? 'Distance' : metric === 'energy' ? 'Energy used' : 'Efficiency'} ${perBucket(bucket)}`}
       loading={loading}
       empty={empty}
-      emptyTitle="No drives in this range"
+      emptyTitle={noEnergy ? 'No energy data for these drives yet' : 'No drives in this range'}
+      emptyHint={
+        noEnergy ? (
+          <button type="button" className="underline underline-offset-2" onClick={() => setMetric('distance')}>
+            Show distance
+          </button>
+        ) : undefined
+      }
       height={300}
       className="lg:col-span-2"
     >
