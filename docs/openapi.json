@@ -922,7 +922,7 @@
             }
           },
           "409": {
-            "description": "`ultra_secure_locked`: APERTURE_ULTRA_SECURE forbids loosening",
+            "description": "`env_only` (no APERTURE_ALLOW_UI_SECRETS), `ultra_secure_locked` (APERTURE_ULTRA_SECURE forbids loosening) or `internet_locked` (APERTURE_INTERNET_ACCESS=off)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3460,7 +3460,7 @@
             }
           },
           "409": {
-            "description": "`key_set_via_env` or `state_not_writable`",
+            "description": "`env_only`, `key_set_via_env` or `state_not_writable`",
             "content": {
               "application/json": {
                 "schema": {
@@ -3953,7 +3953,7 @@
             }
           },
           "409": {
-            "description": "`key_set_via_env` or `state_not_writable`",
+            "description": "`env_only`, `key_set_via_env` or `state_not_writable`",
             "content": {
               "application/json": {
                 "schema": {
@@ -7225,7 +7225,7 @@
             }
           },
           "409": {
-            "description": "`key_set_via_env` or `state_not_writable`",
+            "description": "`env_only`, `key_set_via_env` or `state_not_writable`",
             "content": {
               "application/json": {
                 "schema": {
@@ -9578,7 +9578,7 @@
             }
           },
           "409": {
-            "description": "`set_via_env` or `state_not_writable`",
+            "description": "`env_only`, `set_via_env` or `state_not_writable`",
             "content": {
               "application/json": {
                 "schema": {
@@ -9894,7 +9894,7 @@
             }
           },
           "409": {
-            "description": "`key_set_via_env` or `state_not_writable`",
+            "description": "`env_only`, `key_set_via_env` or `state_not_writable`",
             "content": {
               "application/json": {
                 "schema": {
@@ -19797,7 +19797,9 @@
           "car_control",
           "encryption",
           "view_only",
-          "view_only_locked"
+          "view_only_locked",
+          "internet_locked",
+          "ui_secrets"
         ],
         "properties": {
           "ultra_secure": {
@@ -19835,6 +19837,14 @@
           "view_only_locked": {
             "type": "boolean",
             "description": "APERTURE_VIEW_ONLY=on: View-only mode can't be turned off (PUT /security does not exist)."
+          },
+          "internet_locked": {
+            "type": "boolean",
+            "description": "APERTURE_INTERNET_ACCESS=off: internet access is forced off."
+          },
+          "ui_secrets": {
+            "type": "boolean",
+            "description": "APERTURE_ALLOW_UI_SECRETS=true: these switches can be changed here (else PUT answers 409 `env_only`)."
           }
         }
       },
@@ -19911,7 +19921,8 @@
           "car_control",
           "car_commands",
           "view_only",
-          "teslamate_schema"
+          "teslamate_schema",
+          "ui_secrets"
         ],
         "properties": {
           "teslamate": {
@@ -19944,6 +19955,10 @@
           "teslamate_schema": {
             "$ref": "#/components/schemas/SchemaReport",
             "description": "TeslaMate schema check (docs/API.md \"TeslaMate schema check\")."
+          },
+          "ui_secrets": {
+            "type": "boolean",
+            "description": "APERTURE_ALLOW_UI_SECRETS=true: API keys and Privacy & Security switches can be changed in Settings."
           }
         }
       },

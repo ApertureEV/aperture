@@ -82,6 +82,8 @@ pub struct Settings {
     view_only: bool,
     /// TeslaMate schema check (docs/API.md "TeslaMate schema check").
     teslamate_schema: crate::db::schema_check::SchemaReport,
+    /// APERTURE_ALLOW_UI_SECRETS=true: API keys and Privacy & Security switches can be changed in Settings.
+    ui_secrets: bool,
 }
 
 async fn settings(st: &AppState) -> Settings {
@@ -101,6 +103,7 @@ async fn settings(st: &AppState) -> Settings {
         car_commands: cc.commands,
         view_only: crate::ultra_secure::view_only_active(&st.cfg, &st.kv).await,
         teslamate_schema: st.schema.report().await,
+        ui_secrets: st.cfg.allow_ui_secrets,
     }
 }
 
@@ -150,6 +153,10 @@ pub struct SecurityView {
     view_only: bool,
     /// APERTURE_VIEW_ONLY=on: View-only mode can't be turned off (PUT /security does not exist).
     view_only_locked: bool,
+    /// APERTURE_INTERNET_ACCESS=off: internet access is forced off.
+    internet_locked: bool,
+    /// APERTURE_ALLOW_UI_SECRETS=true: these switches can be changed here (else PUT answers 409 `env_only`).
+    ui_secrets: bool,
 }
 
 fn security_view(st: &AppState, s: SecurityState) -> SecurityView {
@@ -169,6 +176,8 @@ fn security_view(st: &AppState, s: SecurityState) -> SecurityView {
         encryption: crate::vault::EncryptionStatus::new(st.cfg.master_key.is_some(), st.secrets.plaintext_pending()),
         view_only: s.view_only || st.cfg.view_only,
         view_only_locked: st.cfg.view_only,
+        internet_locked: crate::ultra_secure::internet_locked_off(),
+        ui_secrets: st.cfg.allow_ui_secrets,
     }
 }
 
@@ -189,13 +198,28 @@ pub async fn get_security(State(st): State<AppState>) -> Json<SecurityView> {
     request_body = SecurityPatch,
     responses(
         (status = 200, description = "Security settings", body = SecurityView),
-        (status = 409, description = "`ultra_secure_locked`: APERTURE_ULTRA_SECURE forbids loosening", body = crate::error::ErrorBody),
+        (status = 409, description = "`env_only` (no APERTURE_ALLOW_UI_SECRETS), `ultra_secure_locked` (APERTURE_ULTRA_SECURE forbids loosening) or `internet_locked` (APERTURE_INTERNET_ACCESS=off)", body = crate::error::ErrorBody),
     )
 )]
 pub async fn put_security(State(st): State<AppState>, ApiJson(p): ApiJson<SecurityPatch>) -> ApiResult<Json<SecurityView>> {
     if st.cfg.view_only {
         // Unreachable: the route is not registered while APERTURE_VIEW_ONLY locks the mode.
         return Err(super::guard::view_only_error());
+    }
+    if !st.cfg.allow_ui_secrets {
+        return Err(AppError::new(
+            StatusCode::CONFLICT,
+            "env_only",
+            "Privacy & Security comes from the server environment (APERTURE_ULTRA_SECURE, APERTURE_INTERNET_ACCESS, \
+             APERTURE_CAR_CONTROL, APERTURE_VIEW_ONLY). APERTURE_ALLOW_UI_SECRETS=true allows changing it in Settings.",
+        ));
+    }
+    if p.internet_access == Some(true) && crate::ultra_secure::internet_locked_off() {
+        return Err(AppError::new(
+            StatusCode::CONFLICT,
+            "internet_locked",
+            "Internet access is turned off by APERTURE_INTERNET_ACCESS and can't be turned on from Settings",
+        ));
     }
     let cur = SecurityState::load(&st.kv).await;
     let next = cur.patched(&p, crate::egress::ultra_secure_locked()).map_err(|e| match e {

@@ -64,7 +64,7 @@ async fn view(st: &AppState) -> FleetView {
         token: TokenView {
             configured: tok.is_some(),
             source: tok.as_ref().map(|t| t.1),
-            last4: tok.as_ref().map(|t| t.0.last4()),
+            last4: None,
         },
         writable,
         state_dir: st.cfg.state_dir.display().to_string(),
@@ -93,7 +93,7 @@ fn not_writable(st: &AppState) -> AppError {
     path = "/api/v1/integrations/tesla",
     tag = "tesla",
     request_body = FleetSettingsPatch,
-    responses((status = 200, description = "Settings", body = FleetView), (status = 409, description = "`key_set_via_env` or `state_not_writable`", body = crate::error::ErrorBody))
+    responses((status = 200, description = "Settings", body = FleetView), (status = 409, description = "`env_only`, `key_set_via_env` or `state_not_writable`", body = crate::error::ErrorBody))
 )]
 pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<FleetSettingsPatch>) -> ApiResult<Json<FleetView>> {
     let clear = p.clear_token == Some(true);
@@ -107,6 +107,7 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<FleetS
         let Some(var) = s.provider.token_var() else {
             return Err(AppError::bad_request("select a provider before saving a token"));
         };
+        crate::secrets_file::ensure_ui_secrets(&st.cfg, var)?;
         if st.cfg.fleet_tokens.contains_key(var) {
             return Err(AppError::new(StatusCode::CONFLICT, "key_set_via_env", format!("The token is set via the {var} environment variable")));
         }

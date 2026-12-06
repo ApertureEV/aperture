@@ -172,6 +172,29 @@ pub fn encryption_error(e: &SecretsError) -> Option<crate::error::AppError> {
     }
 }
 
+/// The variables Settings could save before #54 (the user-entered keys; not the refresh-token seed).
+pub const UI_KEYS: [&str; 11] = [
+    DCFC_API_KEY, EIA_API_KEY, NOTIFY_URL, NOTIFY_TOKEN, ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, LOCAL_AI_API_KEY,
+    MYTESLAMATE_TOKEN, TESLEMETRY_TOKEN, TESLA_REFRESH_TOKEN,
+];
+
+/// API keys come from the environment unless `APERTURE_ALLOW_UI_SECRETS=true` (docs/API.md "API keys and
+/// security switches come from the environment"). Call before any write of a user-entered secret: 409
+/// `env_only` naming `var`, so the user knows what to set.
+pub fn ensure_ui_secrets(cfg: &crate::config::Config, var: &str) -> Result<(), crate::error::AppError> {
+    if cfg.allow_ui_secrets {
+        return Ok(());
+    }
+    Err(crate::error::AppError::new(
+        axum::http::StatusCode::CONFLICT,
+        "env_only",
+        format!(
+            "API keys come from the server environment: set {var} (or {var}_FILE) and restart Aperture. \
+             APERTURE_ALLOW_UI_SECRETS=true allows saving keys in Settings."
+        ),
+    ))
+}
+
 /// Validates a DCFC Tracker API key: `dcfc_` prefix, `[A-Za-z0-9_-]`, 12..=200 chars.
 pub fn validate_dcfc_key(v: &str) -> Result<(), SecretsError> {
     if v.contains(['\n', '\r', '\0']) {

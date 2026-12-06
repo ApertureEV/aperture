@@ -114,6 +114,8 @@ async fn state(pool: Option<PgPool>, dir: &Path, eia: &str, ecb: &str, env: &[(&
     let mut m: HashMap<String, String> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     m.insert("APERTURE_AUTH".into(), "none".into());
     m.insert("APERTURE_TILES_DIR".into(), "/nonexistent-aperture-tiles".into());
+    // These tests save keys / switches from Settings: the #54 opt-in (a test may override it).
+    m.entry("APERTURE_ALLOW_UI_SECRETS".into()).or_insert("true".into());
     m.insert("APERTURE_STATE_DIR".into(), dir.display().to_string());
     let _key = common::with_master_key(&mut m, dir);
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
@@ -229,7 +231,7 @@ async fn eia_key_is_write_only() {
     assert!(!raw.contains(KEY), "the key is never returned");
     assert_eq!(v["eia"]["key"]["configured"], true);
     assert_eq!(v["eia"]["key"]["source"], "settings");
-    assert_eq!(v["eia"]["key"]["last4"], "xxxx");
+    assert!(v["eia"]["key"]["last4"].is_null(), "last4 is never returned (#54)");
     let file = common::read_secrets(dir.path());
     assert!(file.contains(&format!("APERTURE_EIA_API_KEY={KEY}")));
     let (s, _, _) = call(&app, Method::PUT, "/api/v1/insights/fuel", Some(json!({"eia_api_key": KEY, "clear_eia_key": true}))).await;
