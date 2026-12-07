@@ -4694,9 +4694,12 @@ export interface components {
         };
         /** @description `PUT /api/v1/cars/{id}/profile` body. */
         VehicleProfileInput: {
-            /** @description Trimmed; empty becomes null. At most 40 characters, no control characters. */
+            /** @description Trimmed; empty becomes null. At most 40 characters, no control characters, no `<` or `>`. */
             nickname?: string | null;
-            /** @description Trimmed; empty becomes null. At most 500 characters; newlines allowed, other control characters not. */
+            /**
+             * @description Trimmed; empty becomes null. At most 500 characters; newlines allowed, other control characters
+             *     and `<` / `>` not.
+             */
             note?: string | null;
         };
         /** @description `VehicleReport` in docs/API.md. */

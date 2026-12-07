@@ -51,6 +51,9 @@ fn nickname_rule(v: &Option<String>, _: &()) -> garde::Result {
     if s.chars().any(char::is_control) {
         return Err(garde::Error::new("must not contain control characters"));
     }
+    if super::has_angle_brackets(&s) {
+        return Err(garde::Error::new(super::ANGLE_BRACKETS_MSG));
+    }
     Ok(())
 }
 
@@ -62,6 +65,9 @@ fn note_rule(v: &Option<String>, _: &()) -> garde::Result {
     if s.chars().any(|c| c.is_control() && c != '\n') {
         return Err(garde::Error::new("must not contain control characters"));
     }
+    if super::has_angle_brackets(&s) {
+        return Err(garde::Error::new(super::ANGLE_BRACKETS_MSG));
+    }
     Ok(())
 }
 
@@ -70,11 +76,12 @@ fn note_rule(v: &Option<String>, _: &()) -> garde::Result {
 #[serde(deny_unknown_fields)]
 #[schema(as = VehicleProfileInput)]
 pub struct VehicleProfilePut {
-    /// Trimmed; empty becomes null. At most 40 characters, no control characters.
+    /// Trimmed; empty becomes null. At most 40 characters, no control characters, no `<` or `>`.
     #[garde(length(max = 400), custom(nickname_rule))]
     #[schema(value_type = Option<String>, max_length = 40)]
     nickname: Option<String>,
-    /// Trimmed; empty becomes null. At most 500 characters; newlines allowed, other control characters not.
+    /// Trimmed; empty becomes null. At most 500 characters; newlines allowed, other control characters
+    /// and `<` / `>` not.
     #[garde(length(max = 4000), custom(note_rule))]
     #[schema(value_type = Option<String>, max_length = 500)]
     note: Option<String>,

@@ -162,7 +162,7 @@ interface Car {
 // other providers' vehicles join when they are listed here. Aperture-owned per-vehicle data (profiles, driver
 // assignments) is keyed by (source, car id).
 // PUT /cars/:id/profile body. Trimmed; empty string → null. nickname ≤ 40 chars, note ≤ 500 chars, no control chars
-// (newlines allowed in note).
+// (newlines allowed in note), no "<" or ">" in either (400 invalid_request, like geofence names).
 interface VehicleProfileInput { nickname: string | null; note: string | null }
 
 // ---- Garage: combined statistics over several cars ("All vehicles"). `car_ids` query: comma-separated
@@ -1121,6 +1121,7 @@ interface Driver { id: number; name: string; note: string | null;
   active: boolean; created_at: ISO; updated_at: ISO;
   current: DriverAssignment | null /* open assignment (clocked in), if any */ }
 interface DriverInput { name: string /* 1..60 */; note?: string | null /* <=500 */; login?: string | null /* <=200 */; active?: boolean /* default true */ }
+// name, note and login: no control characters, no "<" or ">" (400 invalid_request, like geofence names).
 interface DriverAssignment { id: number; driver_id: number; car_id: number; source: ProviderId /* "teslamate" */;
   start: ISO; end: ISO | null /* null = still clocked in */; note: string | null; created_by: string /* the authenticated user who recorded it */; created_at: ISO }
 // Clock-in/out and assignment endpoints: next PR in the #55 stack.

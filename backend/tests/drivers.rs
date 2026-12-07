@@ -158,6 +158,9 @@ async fn driver_crud_and_validation() {
         json!({"name": "A", "note": "x".repeat(501)}),
         json!({"name": "A", "login": "x".repeat(201)}),
         json!({"name": "bad\u{0007}name"}),
+        json!({"name": "<script>alert(1);</script>"}),
+        json!({"name": "A", "note": "a>b"}),
+        json!({"name": "A", "login": "<x@example.test>"}),
         json!({"name": 5}),
         json!({}),
     ] {

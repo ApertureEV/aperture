@@ -59,14 +59,14 @@ fn clean(v: &Option<String>) -> Option<&str> {
 #[schema(as = DriverInput)]
 pub struct DriverBody {
     /// 1..60 characters.
-    #[garde(length(chars, min = 1, max = 60), custom(rules::text))]
+    #[garde(length(chars, min = 1, max = 60), custom(rules::name))]
     #[schema(min_length = 1, max_length = 60)]
     name: String,
-    #[garde(length(chars, max = 500), custom(rules::opt_text))]
+    #[garde(length(chars, max = 500), custom(rules::opt_name))]
     #[schema(max_length = 500)]
     note: Option<String>,
     /// Reserved: the SSO/proxy user name this driver will sign in as (future multi-user); not used for auth today.
-    #[garde(length(chars, max = 200), custom(rules::opt_text))]
+    #[garde(length(chars, max = 200), custom(rules::opt_name))]
     #[schema(max_length = 200)]
     login: Option<String>,
     /// Default `true`.
