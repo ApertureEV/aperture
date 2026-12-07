@@ -463,6 +463,7 @@ fn protected_routes(read_only: bool, st: Option<&AppState>) -> OpenApiRouter<App
         .add(routes!(notify::test))
         // vehicle connectivity
         .add(routes!(connectivity::get))
+        .add(routes!(connectivity::sync_rivianmate))
         // Tesla Fleet
         .add(routes!(fleet::get_settings))
         .add(routes!(fleet::put_settings))

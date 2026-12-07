@@ -1308,6 +1308,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/connectivity/rivianmate/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts a RivianMate sync now (in the background) and returns 202 with the providers. */
+        post: operations["connectivity_sync_rivianmate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integrations/tesla": {
         parameters: {
             query?: never;
@@ -4046,6 +4063,10 @@ export interface components {
             view_only: boolean;
             /** @description APERTURE_VIEW_ONLY=on: View-only mode can't be turned off (PUT /security does not exist). */
             view_only_locked: boolean;
+            /** @description APERTURE_INTERNET_ACCESS=off: internet access is forced off. */
+            internet_locked: boolean;
+            /** @description APERTURE_ALLOW_UI_SECRETS=true: these switches can be changed here (else PUT answers 409 `env_only`). */
+            ui_secrets: boolean;
         };
         /** @description `FsdSegment` in docs/API.md. */
         Segment: {
@@ -4085,6 +4106,8 @@ export interface components {
             view_only: boolean;
             /** @description TeslaMate schema check (docs/API.md "TeslaMate schema check"). */
             teslamate_schema: components["schemas"]["SchemaReport"];
+            /** @description APERTURE_ALLOW_UI_SECRETS=true: API keys and Privacy & Security switches can be changed in Settings. */
+            ui_secrets: boolean;
         };
         /**
          * @description `SetupState` in docs/API.md.
@@ -5448,7 +5471,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description `ultra_secure_locked`: APERTURE_ULTRA_SECURE forbids loosening */
+            /** @description `env_only` (no APERTURE_ALLOW_UI_SECRETS), `ultra_secure_locked` (APERTURE_ULTRA_SECURE forbids loosening) or `internet_locked` (APERTURE_INTERNET_ACCESS=off) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7515,7 +7538,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description `key_set_via_env` or `state_not_writable` */
+            /** @description `env_only`, `key_set_via_env` or `state_not_writable` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7907,7 +7930,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description `key_set_via_env` or `state_not_writable` */
+            /** @description `env_only`, `key_set_via_env` or `state_not_writable` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10366,7 +10389,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description `key_set_via_env` or `state_not_writable` */
+            /** @description `env_only`, `key_set_via_env` or `state_not_writable` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11923,7 +11946,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description `set_via_env` or `state_not_writable` */
+            /** @description `env_only`, `set_via_env` or `state_not_writable` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12121,6 +12144,92 @@ export interface operations {
             };
         };
     };
+    connectivity_sync_rivianmate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF guard; must be `1`. */
+                "X-Aperture": "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connectivity"];
+                };
+            };
+            /** @description RivianMate is not configured */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `payload_too_large`: the body is over the limit (64 KiB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unsupported_media_type`: a body that is not `application/json` */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     tesla_get_settings: {
         parameters: {
             query?: never;
@@ -12229,7 +12338,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description `key_set_via_env` or `state_not_writable` */
+            /** @description `env_only`, `key_set_via_env` or `state_not_writable` */
             409: {
                 headers: {
                     [name: string]: unknown;

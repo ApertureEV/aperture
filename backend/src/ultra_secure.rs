@@ -4,7 +4,7 @@
 //!
 //! Stored in `aperture.settings` under [`KEY`] and applied to two process-wide gates at
 //! startup and on every change:
-//! - internet: `egress::set_internet_access(!ultra_secure && internet_access)` (egress.rs
+//! - internet: `egress::set_internet_access(!ultra_secure && internet_access && !APERTURE_INTERNET_ACCESS=off)` (egress.rs
 //!   itself ignores the call while `APERTURE_ULTRA_SECURE` locks it);
 //! - vehicle controls: [`crate::control::set_runtime_block`].
 
@@ -26,6 +26,21 @@ pub fn lock_view_only() {
 /// Whether `APERTURE_VIEW_ONLY=on` locked View-only mode at startup.
 pub fn view_only_env_locked() -> bool {
     VIEW_ONLY_ENV.load(Ordering::SeqCst)
+}
+
+/// `APERTURE_INTERNET_ACCESS=off` (set once at startup by `main`).
+static INTERNET_OFF_ENV: AtomicBool = AtomicBool::new(false);
+
+/// Locks internet access off for the life of the process (`APERTURE_INTERNET_ACCESS=off`): turns
+/// it off now, and [`SecurityState::apply`] never turns it back on.
+pub fn lock_internet_off() {
+    INTERNET_OFF_ENV.store(true, Ordering::SeqCst);
+    crate::egress::set_internet_access(false);
+}
+
+/// Whether `APERTURE_INTERNET_ACCESS=off` locked internet access off at startup.
+pub fn internet_locked_off() -> bool {
+    INTERNET_OFF_ENV.load(Ordering::SeqCst)
 }
 
 /// View-only mode in effect: forced by the environment, or switched on in Settings.
@@ -114,7 +129,7 @@ impl SecurityState {
     /// Pushes this state into the egress guard and the vehicle-controls gate.
     pub fn apply(&self) {
         let locked = crate::egress::ultra_secure_locked();
-        crate::egress::set_internet_access(!self.ultra_secure && self.internet_access);
+        crate::egress::set_internet_access(!self.ultra_secure && self.internet_access && !internet_locked_off());
         crate::control::set_runtime_block(self.controls_block(locked));
     }
 

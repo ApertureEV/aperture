@@ -31,6 +31,8 @@ async fn env_lock_cannot_be_turned_off() {
         ("APERTURE_AUTH", "none"),
         ("APERTURE_TILES_DIR", "/nonexistent-aperture-tiles"),
         ("APERTURE_ULTRA_SECURE", "on"),
+        // PUT /security must reach the lock check (#54 opt-in).
+        ("APERTURE_ALLOW_UI_SECRETS", "true"),
         ("APERTURE_CAR_CONTROL", "on"),
         ("TESLAMATEAPI_URL", "http://127.0.0.1:9"),
         ("TESLAMATEAPI_TOKEN", "<API_TOKEN>"),

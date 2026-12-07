@@ -271,6 +271,8 @@ async fn app_with(pool: &PgPool, base: &str, env: &[(&str, &str)]) -> TestApp {
     let mut m: HashMap<String, String> = HashMap::new();
     m.insert("APERTURE_AUTH".into(), "none".into());
     m.insert("APERTURE_TILES_DIR".into(), "/nonexistent-aperture-tiles".into());
+    // These tests save keys / switches from Settings: the #54 opt-in (a test may override it).
+    m.entry("APERTURE_ALLOW_UI_SECRETS".into()).or_insert("true".into());
     m.insert("APERTURE_STATE_DIR".into(), dir.path().display().to_string());
     for (k, v) in env {
         m.insert(k.to_string(), v.to_string());
@@ -389,7 +391,7 @@ async fn settings_and_key_handling() {
     let anth = &provs[0];
     assert_eq!(anth["key"]["configured"], true);
     assert_eq!(anth["key"]["source"], "settings");
-    assert_eq!(anth["key"]["last4"], "xxxx");
+    assert!(anth["key"]["last4"].is_null(), "last4 is never returned (#54)");
     assert_eq!(anth["host"], "api.anthropic.com");
     let models: Vec<&str> = anth["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
     assert_eq!(models, ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]);
@@ -415,7 +417,7 @@ async fn settings_and_key_handling() {
     let other = "sk-ant-test-yyyyyyyyyyyyyyyyzzzz";
     let (s, v, raw) = call(&a.router, Method::PUT, "/api/v1/ai/settings", Some(json!({"api_key": other, "model": "claude-sonnet-5-5", "monthly_cap_usd": 5}))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(v["providers"][0]["key"]["last4"], "zzzz");
+    assert!(v["providers"][0]["key"]["last4"].is_null(), "last4 is never returned (#54)");
     assert_eq!(v["model"], "claude-sonnet-5-5");
     assert!(!raw.contains(other));
     // a custom model id is accepted (price unknown)

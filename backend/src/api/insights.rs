@@ -98,7 +98,7 @@ impl std::fmt::Debug for FuelPatch {
     path = "/api/v1/insights/fuel",
     tag = "insights",
     request_body = FuelPatch,
-    responses((status = 200, description = "Fuel status", body = FuelStatus), (status = 409, description = "`key_set_via_env` or `state_not_writable`", body = crate::error::ErrorBody))
+    responses((status = 200, description = "Fuel status", body = FuelStatus), (status = 409, description = "`env_only`, `key_set_via_env` or `state_not_writable`", body = crate::error::ErrorBody))
 )]
 pub async fn put_fuel(State(st): State<AppState>, ApiJson(p): ApiJson<FuelPatch>) -> ApiResult<Json<FuelStatus>> {
     let clear = p.clear_eia_key == Some(true);
@@ -106,6 +106,7 @@ pub async fn put_fuel(State(st): State<AppState>, ApiJson(p): ApiJson<FuelPatch>
         return Err(AppError::bad_request("send either eia_api_key or clear_eia_key, not both"));
     }
     if p.eia_api_key.is_some() || clear {
+        crate::secrets_file::ensure_ui_secrets(&st.cfg, EIA_API_KEY)?;
         if st.cfg.eia_api_key.is_some() {
             return Err(AppError::new(
                 StatusCode::CONFLICT,

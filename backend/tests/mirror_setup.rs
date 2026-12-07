@@ -136,6 +136,8 @@ fn config(env: &[(&str, &str)], state_dir: Option<&std::path::Path>) -> Config {
     let mut m: HashMap<String, String> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     m.insert("APERTURE_AUTH".into(), "none".into());
     m.insert("APERTURE_TILES_DIR".into(), "/nonexistent-aperture-tiles".into());
+    // The test turns Ultra Secure Mode on from Settings: the #54 opt-in (a test may override it).
+    m.entry("APERTURE_ALLOW_UI_SECRETS".into()).or_insert("true".into());
     m.entry("APERTURE_RATE_LIMIT_STRICT_BURST".into()).or_insert_with(|| "1000".into());
     let _key = state_dir.map(|d| {
         m.insert("APERTURE_STATE_DIR".into(), d.display().to_string());
@@ -277,7 +279,7 @@ async fn first_run_save_switch_change_disconnect() {
     assert_eq!(v["source"], "teslamateapi");
     assert_eq!((v["provider"].as_str(), v["config_source"].as_str()), (Some("myteslamate"), Some("settings")));
     assert_eq!((v["host"].as_str(), v["user"].as_str(), v["auth"].as_str()), (Some("demo.api.myteslamate.com"), Some("demo"), Some("basic")));
-    assert_eq!(v["token_last4"], &PASSWORD[PASSWORD.len() - 4..]);
+    assert!(v["token_last4"].is_null(), "never part of a secret (#54)");
     assert!(!v.to_string().contains(PASSWORD.as_str()));
     assert_eq!(egress::selected_tmapi_host().as_deref(), Some("demo.api.myteslamate.com"));
     assert!(common::read_secrets(dir.path()).contains(&format!("APERTURE_TMAPI_TOKEN={}", PASSWORD.as_str())));
@@ -307,7 +309,7 @@ async fn first_run_save_switch_change_disconnect() {
     // ---- same instance, new password: no reset needed, data kept.
     let (code, v) = call(&app, Method::PUT, "/api/v1/mirror/config", Some(input("demo", NEW_PASSWORD.as_str()))).await;
     assert_eq!(code, StatusCode::OK, "{v}");
-    assert_eq!(v["token_last4"], &NEW_PASSWORD[NEW_PASSWORD.len() - 4..]);
+    assert!(v["token_last4"].is_null() && !v.to_string().contains(NEW_PASSWORD.as_str()));
     assert_eq!(v["counts"]["cars"], 1);
 
     // ---- another instance: refused while the mirror holds data, then with reset.
