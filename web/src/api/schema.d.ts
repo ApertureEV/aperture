@@ -180,6 +180,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cars/{id}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the nickname and note of a car (stored by Aperture, never in TeslaMate). */
+        put: operations["cars_put_profile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/garage/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Combined lifetime and last-30-days totals over several cars, and per car. */
+        get: operations["garage_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/garage/drives/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Drive statistics over several cars (same rules as the per-car stats). */
+        get: operations["garage_drive_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/garage/charges/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Charging statistics over several cars (same rules as the per-car stats). */
+        get: operations["garage_charge_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cars/{id}/state": {
         parameters: {
             query?: never;
@@ -1766,6 +1834,14 @@ export interface components {
             free_supercharging: boolean;
             /** Format: double */
             battery_capacity_kwh?: number | null;
+            /** @description Which data provider records this car. */
+            source: components["schemas"]["ProviderId"];
+            /** @description Aperture-owned nickname (`aperture.vehicle_profiles`; never written to TeslaMate). */
+            nickname?: string | null;
+            /** @description Aperture-owned free-text note. */
+            note?: string | null;
+            /** @description What the UI shows: nickname, else name, else `Car {id}`. */
+            label: string;
         };
         /**
          * @description The allowlistable car commands (`APERTURE_CAR_COMMANDS`).
@@ -2529,6 +2605,57 @@ export interface components {
             currency: string;
             /** Format: date */
             date: string;
+        };
+        GarageCarSummary: {
+            /** Format: int64 */
+            car_id: number;
+            /** Format: double */
+            odometer_km?: number | null;
+            lifetime: components["schemas"]["Lifetime"];
+            last_30d: components["schemas"]["Last30d"];
+        };
+        GarageChargeCar: {
+            /** Format: int64 */
+            car_id: number;
+            /** Format: int64 */
+            sessions: number;
+            /** Format: double */
+            energy_added_kwh: number;
+            /** Format: double */
+            cost?: number | null;
+            /** Format: double */
+            avg_cost_per_kwh?: number | null;
+        };
+        GarageChargeStats: components["schemas"]["ChargeStats"] & {
+            car_ids: number[];
+            by_car: components["schemas"]["GarageChargeCar"][];
+        };
+        GarageDriveCar: {
+            /** Format: int64 */
+            car_id: number;
+            /** Format: int64 */
+            drives: number;
+            /** Format: double */
+            distance_km: number;
+            /** Format: double */
+            duration_min: number;
+            /** Format: double */
+            energy_kwh: number;
+            /** Format: double */
+            efficiency_wh_km?: number | null;
+        };
+        GarageDriveStats: components["schemas"]["DriveStats"] & {
+            car_ids: number[];
+            by_car: components["schemas"]["GarageDriveCar"][];
+        };
+        GarageSummary: {
+            /** @description The cars included, in `Car[]` order. */
+            car_ids: number[];
+            /** @description Sums over the cars; efficiency is distance-weighted; cost is null only when every car's is. */
+            lifetime: components["schemas"]["Lifetime"];
+            last_30d: components["schemas"]["Last30d"];
+            /** @description One per included car, same order as `car_ids`. */
+            cars: components["schemas"]["GarageCarSummary"][];
         };
         Geofence: {
             /** Format: int64 */
@@ -4477,6 +4604,13 @@ export interface components {
             wheels?: components["schemas"]["WheelSpec"] | null;
             nhtsa?: components["schemas"]["NhtsaDecode"] | null;
         };
+        /** @description `PUT /api/v1/cars/{id}/profile` body. */
+        VehicleProfileInput: {
+            /** @description Trimmed; empty becomes null. At most 40 characters, no control characters. */
+            nickname?: string | null;
+            /** @description Trimmed; empty becomes null. At most 500 characters; newlines allowed, other control characters not. */
+            note?: string | null;
+        };
         /** @description `VehicleReport` in docs/API.md. */
         VehicleReport: {
             profile: components["schemas"]["VehicleProfile"];
@@ -5463,6 +5597,338 @@ export interface operations {
             };
             /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    cars_put_profile: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF guard; must be `1`. */
+                "X-Aperture": "1";
+            };
+            path: {
+                /** @description Car id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VehicleProfileInput"];
+            };
+        };
+        responses: {
+            /** @description The car with its new profile */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Car"];
+                };
+            };
+            /** @description `invalid_request`: the request does not match this contract (unknown field, out-of-range value, …) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such car */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `payload_too_large`: the body is over the limit (64 KiB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unsupported_media_type`: a body that is not `application/json` */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Profile storage unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    garage_summary: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Comma-separated car ids (at most 100, duplicates ignored); default every car.
+                 * @example 1,2
+                 */
+                car_ids?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Garage summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GarageSummary"];
+                };
+            };
+            /** @description Malformed car_ids */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description A listed id is not a car */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    garage_drive_stats: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Comma-separated car ids (at most 100, duplicates ignored); default every car.
+                 * @example 1,2
+                 */
+                car_ids?: string;
+                from?: string;
+                to?: string;
+                /** @description Default `month`. */
+                bucket?: "day" | "week" | "month" | "year";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Drive statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GarageDriveStats"];
+                };
+            };
+            /** @description Malformed car_ids */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description A listed id is not a car */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    garage_charge_stats: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Comma-separated car ids (at most 100, duplicates ignored); default every car.
+                 * @example 1,2
+                 */
+                car_ids?: string;
+                from?: string;
+                to?: string;
+                /** @description Default `month`. */
+                bucket?: "day" | "week" | "month" | "year";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Charging statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GarageChargeStats"];
+                };
+            };
+            /** @description Malformed car_ids */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description A listed id is not a car */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

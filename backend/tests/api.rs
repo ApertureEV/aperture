@@ -119,7 +119,7 @@ async fn read_endpoints() {
     let car = &cars[0];
     assert_keys(car, &[
         "id", "name", "model", "trim_badging", "vin", "efficiency", "exterior_color", "wheel_type",
-        "free_supercharging", "battery_capacity_kwh",
+        "free_supercharging", "battery_capacity_kwh", "source", "nickname", "note", "label",
     ]);
     assert_eq!(car["name"], "Demo");
     assert_eq!(car["free_supercharging"], true);

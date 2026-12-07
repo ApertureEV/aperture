@@ -71,7 +71,7 @@ pub async fn list(State(st): State<AppState>, Id(car): Id, ApiQuery(q): ApiQuery
     let (from, to) = window(&q.from, &q.to);
     let pool = st.pool()?;
     let rk = db::range_kind(pool).await?;
-    let f = DriveFilter { car_id: Some(car), from, to, geofence_id: q.geofence_id, drive_id: None };
+    let f = DriveFilter { car_id: Some(car), from, to, geofence_id: q.geofence_id, ..Default::default() };
     Ok(Json(drives::list(pool, rk, &f, q.limit.unwrap_or(50), q.cursor.as_deref()).await?))
 }
 
@@ -88,7 +88,7 @@ pub async fn stats(State(st): State<AppState>, Id(car): Id, ApiQuery(q): ApiQuer
     let bucket = BucketParam::bucket(q.bucket);
     let pool = st.pool()?;
     let rk = db::range_kind(pool).await?;
-    let f = DriveFilter { car_id: Some(car), from, to, geofence_id: q.geofence_id, drive_id: None };
+    let f = DriveFilter { car_id: Some(car), from, to, geofence_id: q.geofence_id, ..Default::default() };
     let all = drives::all(pool, rk, &f).await?;
     Ok(Json(drives::compute_stats(&all, bucket)))
 }

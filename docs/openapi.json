@@ -1115,6 +1115,497 @@
         ]
       }
     },
+    "/api/v1/cars/{id}/profile": {
+      "put": {
+        "tags": [
+          "cars"
+        ],
+        "summary": "Set the nickname and note of a car (stored by Aperture, never in TeslaMate).",
+        "operationId": "cars_put_profile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Car id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "X-Aperture",
+            "in": "header",
+            "description": "CSRF guard; must be `1`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VehicleProfileInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The car with its new profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Car"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such car",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`payload_too_large`: the body is over the limit (64 KiB)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`: a body that is not `application/json`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Profile storage unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/garage/summary": {
+      "get": {
+        "tags": [
+          "garage"
+        ],
+        "summary": "Combined lifetime and last-30-days totals over several cars, and per car.",
+        "operationId": "garage_summary",
+        "parameters": [
+          {
+            "name": "car_ids",
+            "in": "query",
+            "description": "Comma-separated car ids (at most 100, duplicates ignored); default every car.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 1200
+            },
+            "example": "1,2"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Garage summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GarageSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed car_ids",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A listed id is not a car",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/garage/drives/stats": {
+      "get": {
+        "tags": [
+          "garage"
+        ],
+        "summary": "Drive statistics over several cars (same rules as the per-car stats).",
+        "operationId": "garage_drive_stats",
+        "parameters": [
+          {
+            "name": "car_ids",
+            "in": "query",
+            "description": "Comma-separated car ids (at most 100, duplicates ignored); default every car.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 1200
+            },
+            "example": "1,2"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "bucket",
+            "in": "query",
+            "description": "Default `month`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "`day` | `week` | `month` | `year` (default `month`).",
+              "enum": [
+                "day",
+                "week",
+                "month",
+                "year"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Drive statistics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GarageDriveStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed car_ids",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A listed id is not a car",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/garage/charges/stats": {
+      "get": {
+        "tags": [
+          "garage"
+        ],
+        "summary": "Charging statistics over several cars (same rules as the per-car stats).",
+        "operationId": "garage_charge_stats",
+        "parameters": [
+          {
+            "name": "car_ids",
+            "in": "query",
+            "description": "Comma-separated car ids (at most 100, duplicates ignored); default every car.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 1200
+            },
+            "example": "1,2"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "bucket",
+            "in": "query",
+            "description": "Default `month`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "`day` | `week` | `month` | `year` (default `month`).",
+              "enum": [
+                "day",
+                "week",
+                "month",
+                "year"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Charging statistics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GarageChargeStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed car_ids",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A listed id is not a car",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/cars/{id}/state": {
       "get": {
         "tags": [
@@ -12440,7 +12931,9 @@
         "type": "object",
         "required": [
           "id",
-          "free_supercharging"
+          "free_supercharging",
+          "source",
+          "label"
         ],
         "properties": {
           "id": {
@@ -12500,6 +12993,28 @@
               "null"
             ],
             "format": "double"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ProviderId",
+            "description": "Which data provider records this car."
+          },
+          "nickname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Aperture-owned nickname (`aperture.vehicle_profiles`; never written to TeslaMate)."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Aperture-owned free-text note."
+          },
+          "label": {
+            "type": "string",
+            "description": "What the UI shows: nickname, else name, else `Car {id}`."
           }
         }
       },
@@ -15263,6 +15778,201 @@
           "date": {
             "type": "string",
             "format": "date"
+          }
+        }
+      },
+      "GarageCarSummary": {
+        "type": "object",
+        "required": [
+          "car_id",
+          "lifetime",
+          "last_30d"
+        ],
+        "properties": {
+          "car_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "odometer_km": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "lifetime": {
+            "$ref": "#/components/schemas/Lifetime"
+          },
+          "last_30d": {
+            "$ref": "#/components/schemas/Last30d"
+          }
+        }
+      },
+      "GarageChargeCar": {
+        "type": "object",
+        "required": [
+          "car_id",
+          "sessions",
+          "energy_added_kwh"
+        ],
+        "properties": {
+          "car_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "energy_added_kwh": {
+            "type": "number",
+            "format": "double"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "avg_cost_per_kwh": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "GarageChargeStats": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ChargeStats"
+          },
+          {
+            "type": "object",
+            "required": [
+              "car_ids",
+              "by_car"
+            ],
+            "properties": {
+              "car_ids": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "by_car": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/GarageChargeCar"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "GarageDriveCar": {
+        "type": "object",
+        "required": [
+          "car_id",
+          "drives",
+          "distance_km",
+          "duration_min",
+          "energy_kwh"
+        ],
+        "properties": {
+          "car_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "drives": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "distance_km": {
+            "type": "number",
+            "format": "double"
+          },
+          "duration_min": {
+            "type": "number",
+            "format": "double"
+          },
+          "energy_kwh": {
+            "type": "number",
+            "format": "double"
+          },
+          "efficiency_wh_km": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "GarageDriveStats": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DriveStats"
+          },
+          {
+            "type": "object",
+            "required": [
+              "car_ids",
+              "by_car"
+            ],
+            "properties": {
+              "car_ids": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "by_car": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/GarageDriveCar"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "GarageSummary": {
+        "type": "object",
+        "required": [
+          "car_ids",
+          "lifetime",
+          "last_30d",
+          "cars"
+        ],
+        "properties": {
+          "car_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The cars included, in `Car[]` order."
+          },
+          "lifetime": {
+            "$ref": "#/components/schemas/Lifetime",
+            "description": "Sums over the cars; efficiency is distance-weighted; cost is null only when every car's is."
+          },
+          "last_30d": {
+            "$ref": "#/components/schemas/Last30d"
+          },
+          "cars": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GarageCarSummary"
+            },
+            "description": "One per included car, same order as `car_ids`."
           }
         }
       },
@@ -22130,6 +22840,29 @@
             ]
           }
         }
+      },
+      "VehicleProfileInput": {
+        "type": "object",
+        "description": "`PUT /api/v1/cars/{id}/profile` body.",
+        "properties": {
+          "nickname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trimmed; empty becomes null. At most 40 characters, no control characters.",
+            "maxLength": 40
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trimmed; empty becomes null. At most 500 characters; newlines allowed, other control characters not.",
+            "maxLength": 500
+          }
+        },
+        "additionalProperties": false
       },
       "VehicleReport": {
         "type": "object",
