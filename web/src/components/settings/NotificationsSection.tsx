@@ -165,23 +165,23 @@ export function NotificationsSection({ part = 'all' }: { part?: Part }) {
               {!uiSecrets ? (
                 <KeyStatus configured={s.target.configured} source={s.target.source} />
               ) : (
-              <SecretField
-                configured={s.target.configured}
-                readOnly={urlReadOnly}
-                pending={update.isPending}
-                ariaLabel="Notification URL"
-                placeholder={urlPlaceholder(s.provider)}
-                validate={notifyUrlError}
-                chip={
-                  <span className="inline-flex h-9 items-center gap-2 rounded-[10px] bg-inset px-3 text-sm">
-                    <Link className="size-3.5 text-muted" />
-                    {s.target.host ?? 'configured'}
-                    <span className="font-mono text-subtle">/••••</span>
-                  </span>
-                }
-                onSave={(url, done) => update.mutate({ url }, { onSuccess: done })}
-                onClear={() => update.mutate({ clear_url: true })}
-              />
+                <SecretField
+                  configured={s.target.configured}
+                  readOnly={urlReadOnly}
+                  pending={update.isPending}
+                  ariaLabel="Notification URL"
+                  placeholder={urlPlaceholder(s.provider)}
+                  validate={notifyUrlError}
+                  chip={
+                    <span className="inline-flex h-9 items-center gap-2 rounded-[10px] bg-inset px-3 text-sm">
+                      <Link className="size-3.5 text-muted" />
+                      {s.target.host ?? 'configured'}
+                      <span className="font-mono text-subtle">/••••</span>
+                    </span>
+                  }
+                  onSave={(url, done) => update.mutate({ url }, { onSuccess: done })}
+                  onClear={() => update.mutate({ clear_url: true })}
+                />
               )}
               {update.error instanceof ApiError && update.error.code === 'egress_blocked' ? (
                 <div className="mt-1 max-w-[340px] text-xs text-danger" role="alert">
@@ -223,22 +223,22 @@ export function NotificationsSection({ part = 'all' }: { part?: Part }) {
               {!uiSecrets ? (
                 <KeyStatus configured={s.token.configured} source={s.token.source} />
               ) : (
-              <SecretField
-                configured={s.token.configured}
-                readOnly={tokenReadOnly}
-                pending={update.isPending}
-                ariaLabel="Access token"
-                placeholder="tk_…"
-                validate={(v) => (!v.trim() ? 'Enter a token' : /\s/.test(v.trim()) ? 'No spaces' : null)}
-                chip={
-                  <span className="inline-flex h-9 items-center gap-2 rounded-[10px] bg-inset px-3 font-mono text-sm tracking-wider">
-                    <Key className="size-3.5 text-muted" />
-                    {maskedKey(s.token.last4)}
-                  </span>
-                }
-                onSave={(token, done) => update.mutate({ token }, { onSuccess: done })}
-                onClear={() => update.mutate({ clear_token: true })}
-              />
+                <SecretField
+                  configured={s.token.configured}
+                  readOnly={tokenReadOnly}
+                  pending={update.isPending}
+                  ariaLabel="Access token"
+                  placeholder="tk_…"
+                  validate={(v) => (!v.trim() ? 'Enter a token' : /\s/.test(v.trim()) ? 'No spaces' : null)}
+                  chip={
+                    <span className="inline-flex h-9 items-center gap-2 rounded-[10px] bg-inset px-3 font-mono text-sm tracking-wider">
+                      <Key className="size-3.5 text-muted" />
+                      {maskedKey(s.token.last4)}
+                    </span>
+                  }
+                  onSave={(token, done) => update.mutate({ token }, { onSuccess: done })}
+                  onClear={() => update.mutate({ clear_token: true })}
+                />
               )}
             </SettingsRow>
             {visibleNotifyEvents(carControl).map((e, i) => (
