@@ -1124,9 +1124,9 @@ interface DriverInput { name: string /* 1..60 */; note?: string | null /* <=500 
 // name, note and login: no control characters, no "<" or ">" (400 invalid_request, like geofence names).
 interface DriverAssignment { id: number; driver_id: number; car_id: number; source: ProviderId /* "teslamate" */;
   start: ISO; end: ISO | null /* null = still clocked in */; note: string | null; created_by: string /* the authenticated user who recorded it */; created_at: ISO }
-interface ClockInInput { car_id: number; at?: ISO /* default now; not in the future (+2 min slack) */; note?: string | null /* <=500 */ }
+interface ClockInInput { car_id: number; at?: ISO /* default now; not in the future (+2 min slack) */; note?: string | null /* <=500, no "<" or ">" */ }
 interface ClockOutInput { at?: ISO /* default now; > start */ }
-interface AssignmentInput { driver_id: number; car_id: number; start: ISO; end: ISO /* > start */; note?: string | null /* <=500 */ } // manual backfill
+interface AssignmentInput { driver_id: number; car_id: number; start: ISO; end: ISO /* > start */; note?: string | null /* <=500, no "<" or ">" */ } // manual backfill
 interface CarDriver { car_id: number; at: ISO; driver: Driver | null; assignment: DriverAssignment | null }
 // Multi-user levels (future; only level 0 exists today). 0: owner-only, drivers are plain data the owner edits.
 // 1: `Driver.login` maps an SSO identity to a driver, plus scoped kiosk tokens that may only clock in/out.

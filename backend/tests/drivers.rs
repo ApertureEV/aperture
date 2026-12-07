@@ -221,6 +221,10 @@ async fn clock_in_and_out() {
     assert_eq!((s, code(&e)), (StatusCode::BAD_REQUEST, "invalid_request"), "future");
     let (s, e) = post(&app, &format!("/api/v1/drivers/{d}/clock-in"), json!({"car_id": CAR_A, "at": "not a date"})).await;
     assert_eq!((s, code(&e)), (StatusCode::BAD_REQUEST, "invalid_request"));
+    let (s, e) = post(&app, &format!("/api/v1/drivers/{d}/clock-in"), json!({"car_id": CAR_A, "note": "<img src=x>"})).await;
+    assert_eq!((s, code(&e)), (StatusCode::BAD_REQUEST, "invalid_request"), "no < or > in notes");
+    let (s, e) = post(&app, "/api/v1/drivers/assignments", json!({"driver_id": d, "car_id": CAR_A, "start": "2026-01-01T08:00:00Z", "end": "2026-01-01T09:00:00Z", "note": "a<b"})).await;
+    assert_eq!((s, code(&e)), (StatusCode::BAD_REQUEST, "invalid_request"), "no < or > in backfill notes");
     let (s, _) = post(&app, &format!("/api/v1/drivers/{d}/clock-in"), json!({"car_id": 987654})).await;
     assert_eq!(s, StatusCode::NOT_FOUND, "unknown car");
     let (s, _) = post(&app, "/api/v1/drivers/999999/clock-in", json!({"car_id": CAR_A})).await;

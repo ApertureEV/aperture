@@ -186,7 +186,7 @@ pub struct ClockInBody {
     #[garde(custom(rules::iso))]
     #[schema(value_type = Option<String>, format = DateTime, max_length = 40)]
     at: Option<String>,
-    #[garde(length(chars, max = 500), custom(rules::opt_text))]
+    #[garde(length(chars, max = 500), custom(rules::opt_name))]
     #[schema(max_length = 500)]
     note: Option<String>,
 }
@@ -315,7 +315,7 @@ pub struct AssignmentBody {
     #[garde(custom(iso_required))]
     #[schema(value_type = String, format = DateTime, max_length = 40)]
     end: String,
-    #[garde(length(chars, max = 500), custom(rules::opt_text))]
+    #[garde(length(chars, max = 500), custom(rules::opt_name))]
     #[schema(max_length = 500)]
     note: Option<String>,
 }
