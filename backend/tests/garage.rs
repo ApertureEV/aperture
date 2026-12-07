@@ -172,11 +172,17 @@ async fn profiles() {
         json!({"nickname": null, "note": "a\tb"}),
         json!({"nickname": null, "note": null, "extra": 1}),
         json!({"nickname": 5, "note": null}),
+        // No < or > (stored-XSS probes; same rule as geofence names).
+        json!({"nickname": "<script>alert(1);</script>", "note": null}),
+        json!({"nickname": "Jim's >", "note": null}),
+        json!({"nickname": null, "note": "a<b"}),
     ] {
         let (s, v) = put(&app, "/api/v1/cars/1/profile", body.clone()).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{body} -> {v}");
         assert_eq!(v["error"]["code"], "invalid_request");
     }
+    let (s, v) = put(&app, "/api/v1/cars/1/profile", json!({"nickname": "Mom & Dad's", "note": "Lease \"A\" ends 2027"})).await;
+    assert_eq!(s, StatusCode::OK, "other punctuation is fine: {v}");
     // Exactly at the limits is fine (40 chars, 500 chars, multibyte counted as characters).
     let (s, v) = put(&app, "/api/v1/cars/1/profile", json!({"nickname": "é".repeat(40), "note": "n".repeat(500)})).await;
     assert_eq!(s, StatusCode::OK, "{v}");

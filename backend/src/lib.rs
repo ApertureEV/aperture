@@ -20,6 +20,7 @@ pub mod control;
 pub mod cost;
 pub mod db;
 pub mod dcfc;
+pub mod drivers;
 pub mod egress;
 pub mod encrypted_fields;
 pub mod error;

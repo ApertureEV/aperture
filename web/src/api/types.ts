@@ -1537,3 +1537,8 @@ export type ConnectivityProvider = Schemas['ConnectivityProvider']
 export type ConnectedVehicle = Schemas['ConnectedVehicle']
 // ProviderId is exported at the top (shared with vehicle profiles, #71).
 export type ProviderStatus = Schemas['ProviderStatus']
+
+// Drivers (groundwork for clock-in/out; no UI yet)
+export type Driver = Schemas['Driver']
+export type DriverInput = Schemas['DriverInput']
+export type DriverAssignment = Schemas['DriverAssignment']
