@@ -1950,6 +1950,10 @@ Full operator guide: docs/SECRETS.md.
   of those PUTs keep working when sent without a secret field. `PUT /api/v1/security` → 409 `env_only`.
   `Settings.ui_secrets` / `SecuritySettings.ui_secrets` are false and the UI shows status only ("Configured via
   environment", "Configured by file", "Saved in an earlier version", "Not configured"), never a value, never an input.
+- **UI (web):** `useUiSecrets()` reads `Settings.ui_secrets`; until the server answers (loading, or a server without the
+  field) it is treated as false, so Settings never renders an input or switch that would answer 409 `env_only`
+  (keys: `KeyStatus` badge; Privacy & Security: loading rows, then On/Off badges naming `APERTURE_VIEW_ONLY`,
+  `APERTURE_ULTRA_SECURE`, `APERTURE_INTERNET_ACCESS`, `APERTURE_CAR_CONTROL`). `last4` is never rendered.
 - **Opt-in (`APERTURE_ALLOW_UI_SECRETS=true`):** the pre-#54 behaviour: keys can be saved to / removed from
   `secrets.age` (env and `_FILE` still win) and the switches can be changed. `last4` stays null.
 - **Machine writes are unaffected:** the rotated Tesla refresh token (and its chain seed) are still saved to

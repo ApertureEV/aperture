@@ -8,11 +8,13 @@ import { Switch } from '@/components/ui/switch'
 import { ErrorState } from '@/components/ui/states'
 import { DcfcAttribution } from '@/components/charging/PriceSuggestion'
 import { keyReadOnlyReason, keySourceLabel, statusLine, validateKeyInput } from '@/lib/dcfc'
-import { BlockedNotice, BlockedPill, KeyField, LoadingRows, SaveState, SettingsGroup, SettingsRow, shows, type Part } from './ios'
+import { BlockedNotice, BlockedPill, KeyField, LoadingRows, SaveState, SettingsGroup, SettingsRow, shows, useUiSecrets, type Part } from './ios'
 import { useBlockedLabel } from './useBlocked'
-import { isExternal, saveErrorMessage } from '@/lib/secrets'
+import { envOnlyHint, isExternal, saveErrorMessage } from '@/lib/secrets'
 
-/** Settings → Charging & Prices → DCFC Tracker. The key is write-only: only ••••last4 is ever shown. */
+const DCFC_ENV = 'APERTURE_DCFC_API_KEY'
+
+/** Settings → Charging & Prices → DCFC Tracker. The key is never shown (status only unless APERTURE_ALLOW_UI_SECRETS). */
 export function DcfcSection({ part = 'all' }: { part?: Part }) {
   const q = useDcfc()
   const status = useDcfcStatus(!!q.data)
@@ -20,6 +22,7 @@ export function DcfcSection({ part = 'all' }: { part?: Part }) {
   const test = useTestDcfc()
   const sync = useSyncDcfc()
   const blocked = useBlockedLabel('internet')
+  const uiSecrets = useUiSecrets()
   const s = q.data
   const readOnly = s ? keyReadOnlyReason(s) : null
   const main = shows(part, false)
@@ -54,13 +57,14 @@ export function DcfcSection({ part = 'all' }: { part?: Part }) {
               label="API key"
               hint={
                 s.key.configured ? (
-                  keySourceLabel(s.key)
+                  uiSecrets ? keySourceLabel(s.key) : envOnlyHint(DCFC_ENV, s.key)
                 ) : (
                   <>
                     Your own Pro key from{' '}
                     <a href="https://dcfctracker.com/developers" target="_blank" rel="noopener noreferrer" className="text-link hover:underline">
                       dcfctracker.com/developers
                     </a>
+                    {uiSecrets ? null : <span className="block">{envOnlyHint(DCFC_ENV)}</span>}
                   </>
                 )
               }

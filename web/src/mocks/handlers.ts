@@ -10,7 +10,17 @@ import type {
 import { hoursByRate, validateSchedule } from '@/lib/tariff'
 import { priceSession } from './tariff'
 import { mockAuthMode, mockExpire, mockMe, passwordSession } from './auth'
-import { mockCarControl, mockCarControlConfigured, mockControlsBlock, mockSecurity, mockUpdateSecurity, mockViewOnly, mockViewOnlyBlock } from './control'
+import {
+  mockCarControl,
+  mockCarControlConfigured,
+  mockControlsBlock,
+  mockEnvOnly,
+  mockSecurity,
+  mockUiSecrets,
+  mockUpdateSecurity,
+  mockViewOnly,
+  mockViewOnlyBlock,
+} from './control'
 import { defaultSmartSettings, mockSmartCharge, smartSettings } from './smartCharge'
 import { insightHandlers, insightSettings, notifyState } from './insights'
 import { vehicleHandlers, vehicleSettings } from './vehicle'
@@ -364,7 +374,7 @@ export const handlers = [
   }),
   http.get(`${API}/settings`, async () => {
     await latency()
-    return HttpResponse.json({ ...settings, ...mockCarControl(), view_only: mockViewOnly() })
+    return HttpResponse.json({ ...settings, ...mockCarControl(), view_only: mockViewOnly(), ui_secrets: mockUiSecrets() })
   }),
   http.put(`${API}/settings`, async ({ request }) => {
     const bad = csrf(request)
@@ -376,7 +386,7 @@ export const handlers = [
     if (b.theme !== undefined && !['system', 'dark', 'light'].includes(b.theme)) return err(400, 'validation', 'invalid theme')
     Object.assign(settings.app, b)
     await latency()
-    return HttpResponse.json({ ...settings, ...mockCarControl(), view_only: mockViewOnly() })
+    return HttpResponse.json({ ...settings, ...mockCarControl(), view_only: mockViewOnly(), ui_secrets: mockUiSecrets() })
   }),
   http.get(`${API}/map/config`, async () => {
     // Pages demo: static Austin + central Texas extracts next to the app (added by the demo workflow).
@@ -635,6 +645,8 @@ export const handlers = [
     if (b.api_key !== undefined && b.clear_key) return err(400, 'bad_request', 'send either api_key or clear_key, not both')
     if (b.mode !== undefined && b.mode !== 'suggest' && b.mode !== 'auto') return err(422, 'bad_request', 'mode must be suggest or auto')
     if (b.api_key !== undefined || b.clear_key) {
+      const envOnly = mockEnvOnly('APERTURE_DCFC_API_KEY')
+      if (envOnly) return err(...envOnly)
       if (dcfcSettings.key.source === 'env') return err(409, 'key_set_via_env', 'The API key is set via the APERTURE_DCFC_API_KEY environment variable')
       if (!dcfcSettings.key.writable) return err(409, 'state_not_writable', 'Mount a volume at /data/state to save keys from Settings, or set APERTURE_DCFC_API_KEY')
       if (b.clear_key) dcfcSettings.key = { ...dcfcSettings.key, configured: false, source: null, last4: null }
@@ -642,7 +654,7 @@ export const handlers = [
         const k = String(b.api_key).trim()
         if (!/^dcfc_[A-Za-z0-9_-]{7,195}$/.test(k)) return err(400, 'bad_request', 'a DCFC Tracker API key starts with dcfc_')
         if (!dcfcSettings.key.configured && b.enabled === undefined) dcfcSettings.enabled = true
-        dcfcSettings.key = { ...dcfcSettings.key, configured: true, source: 'settings', last4: k.slice(-4) }
+        dcfcSettings.key = { ...dcfcSettings.key, configured: true, source: 'settings', last4: null }
       }
     }
     if (b.enabled != null) dcfcSettings.enabled = b.enabled

@@ -9,13 +9,19 @@ import { Switch } from '@/components/ui/switch'
 import { ErrorState } from '@/components/ui/states'
 import { IonMark } from '@/components/ai/IonMark'
 import { money } from '@/lib/format'
-import { BlockedNotice, BlockedPill, KeyField, LoadingRows, SaveState, SettingsGroup, SettingsRow, shows, type Part } from './ios'
+import { BlockedNotice, BlockedPill, KeyField, LoadingRows, SaveState, SettingsGroup, SettingsRow, shows, useUiSecrets, type Part } from './ios'
 import { McpSection } from './McpSection'
 import { useBlockedLabel } from './useBlocked'
-import { isExternal, saveErrorMessage, sourceLabel } from '@/lib/secrets'
+import { envOnlyHint, isExternal, saveErrorMessage, sourceLabel } from '@/lib/secrets'
 
 const PROVIDER_SHORT: Record<AiProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', local: 'Local' }
 const KEY_PLACEHOLDER: Record<AiProvider, string> = { anthropic: 'sk-ant-…', openai: 'sk-…', gemini: 'API key', local: 'optional' }
+const AI_KEY_ENV: Record<AiProvider, string> = {
+  anthropic: 'APERTURE_ANTHROPIC_API_KEY',
+  openai: 'APERTURE_OPENAI_API_KEY',
+  gemini: 'APERTURE_GEMINI_API_KEY',
+  local: 'APERTURE_LOCAL_AI_API_KEY',
+}
 
 /** Month-to-date spend vs cap, with a slim bar. */
 export function SpendMeter({ usage }: { usage: AiSettings['usage'] }) {
@@ -41,6 +47,7 @@ export function SpendMeter({ usage }: { usage: AiSettings['usage'] }) {
 export function IonSection({ part = 'all' }: { part?: Part }) {
   const q = useAiSettings()
   const update = useUpdateAiSettings()
+  const uiSecrets = useUiSecrets()
   const internetBlocked = useBlockedLabel('internet')
   const [customModel, setCustomModel] = useState<string | null>(null)
   const [cap, setCap] = useState<string | null>(null)
@@ -110,7 +117,15 @@ export function IonSection({ part = 'all' }: { part?: Part }) {
             <SettingsRow
               sid="ion.key"
               label={s.provider === 'local' ? 'API key (optional)' : 'API key'}
-              hint={p.key.configured ? (isExternal(p.key.source) ? sourceLabel(p.key) : 'Saved encrypted on the server') : 'Stored on the server only; never shown again'}
+              hint={
+                !uiSecrets
+                  ? envOnlyHint(AI_KEY_ENV[s.provider], p.key)
+                  : p.key.configured
+                    ? isExternal(p.key.source)
+                      ? sourceLabel(p.key)
+                      : 'Saved encrypted on the server'
+                    : 'Stored on the server only; never shown again'
+              }
             >
               <KeyField
                 key={s.provider}

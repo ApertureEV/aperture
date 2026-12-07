@@ -11,10 +11,10 @@ import { EditOnly } from '@/components/common/ViewOnly'
 import { ApiAccessConnect, apiAccessState, useDisconnectApiAccess } from '@/components/onboarding/ApiAccess'
 import { blockedReason } from '@/lib/fleet'
 import { MIRROR_DOCS_URL, MYTESLAMATE_PRICING_URL } from '@/lib/mirror'
-import { saveErrorMessage, sourceLabel } from '@/lib/secrets'
+import { envOnlyHint, saveErrorMessage, sourceLabel } from '@/lib/secrets'
 import { sectionPath } from '@/lib/settingsNav'
 import { ConnectionActions, ConnectionGroup, EnvFooter, ImportGroup, SyncGroup } from './DataSourceSection'
-import { BlockedNotice, MaskedKey, NavRow, SettingsGroup, SettingsRow } from './ios'
+import { BlockedNotice, KeyStatus, NavRow, SettingsGroup, SettingsRow, useUiSecrets } from './ios'
 
 export const TMAPI_GROUP_TITLE = 'TeslaMate API, included with your subscription'
 export const ACCESS_GROUP_TITLE = 'API Access, optional, pay as you go'
@@ -101,6 +101,7 @@ export function ApiAccessBody({ s }: { s: TeslaFleetSettings | undefined }) {
   const state = apiAccessState(s)
   const status = useTeslaFleetStatus(state === 'connected')
   const disconnect = useDisconnectApiAccess()
+  const uiSecrets = useUiSecrets()
   const blocked = state === 'connected' ? blockedReason(s, status.data) : null
   const st = status.data
   return (
@@ -113,8 +114,8 @@ export function ApiAccessBody({ s }: { s: TeslaFleetSettings | undefined }) {
       ) : state === 'connected' && s ? (
         <>
           {blocked ? <BlockedNotice label="API Access is paused">{blocked}</BlockedNotice> : null}
-          <SettingsRow label="API Access" hint={sourceLabel(s.token)}>
-            <MaskedKey last4={s.token.last4} />
+          <SettingsRow label="API Access" hint={uiSecrets ? sourceLabel(s.token) : envOnlyHint('APERTURE_MYTESLAMATE_TOKEN', s.token)}>
+            <KeyStatus configured={s.token.configured} source={s.token.source} uiSecrets={uiSecrets} />
           </SettingsRow>
           <SettingsRow label="Calls today" hint="Aperture’s own limit; change it in Tesla Connection → Advanced.">
             <span className="tabular text-[15px] text-muted" data-api-calls>

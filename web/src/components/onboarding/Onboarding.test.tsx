@@ -13,6 +13,8 @@ import { makeFleetHandlers } from '@/mocks/fleet'
 import { nextStep, type OnboardingStep } from '@/lib/onboarding'
 import { AccessStep, ChooseStep, ImportingStep, MyTeslaMateStep, SelfHostedStep } from './Onboarding'
 import { MirrorForm } from './MirrorForm'
+import { ApiAccessConnect } from './ApiAccess'
+import { setMockUiSecrets } from '@/mocks/control'
 
 const ORIGIN = 'http://aperture.test'
 const server = setupServer(...makeMirrorHandlers(`${ORIGIN}/api/v1`), ...makeFleetHandlers(`${ORIGIN}/api/v1`))
@@ -87,7 +89,7 @@ describe('First-run onboarding', () => {
 
     // Save: the mock switches to the first import; /setup now says MyTeslaMate.
     const saved = await api.saveMirrorConfig({ url: MTM_URL, auth: 'basic', user: null, token: 'fake-password-1234' })
-    expect(saved).toMatchObject({ source: 'teslamateapi', provider: 'myteslamate', config_source: 'settings', token_last4: '1234', backfill_complete: false })
+    expect(saved).toMatchObject({ source: 'teslamateapi', provider: 'myteslamate', config_source: 'settings', token_last4: null, backfill_complete: false })
     expect(JSON.stringify(saved)).not.toContain('fake-password')
     expect((await api.setup()).state).toBe('myteslamate')
     expect(sent.filter((r) => r.method !== 'GET').every((r) => r.csrf === '1')).toBe(true)
@@ -112,10 +114,22 @@ describe('First-run onboarding', () => {
   })
 
   it('API Access saves the Tesla connection provider myteslamate', async () => {
-    const s = await api.updateTeslaFleet({ provider: 'myteslamate', token: 'fake-mtm-token-0001' })
-    expect(s.provider).toBe('myteslamate')
-    expect(s.token).toMatchObject({ configured: true, last4: '0001' })
+    // Default (#54): the token comes from APERTURE_MYTESLAMATE_TOKEN; Connect only selects the provider.
+    await expect(api.updateTeslaFleet({ provider: 'myteslamate', token: 'fake-mtm-token-0001' })).rejects.toMatchObject({ status: 409, code: 'env_only' })
+    const env = await api.updateTeslaFleet({ provider: 'myteslamate' })
+    expect(env.provider).toBe('myteslamate')
     await api.updateTeslaFleet({ provider: 'none' })
+    expect(render(createElement(ApiAccessConnect))).toContain('APERTURE_MYTESLAMATE_TOKEN')
+    // With APERTURE_ALLOW_UI_SECRETS=true the token can be pasted (never returned, not even last4).
+    setMockUiSecrets(true)
+    try {
+      const s = await api.updateTeslaFleet({ provider: 'myteslamate', token: 'fake-mtm-token-0001' })
+      expect(s.provider).toBe('myteslamate')
+      expect(s.token).toMatchObject({ configured: true, last4: null })
+      await api.updateTeslaFleet({ provider: 'none' })
+    } finally {
+      setMockUiSecrets(null)
+    }
   })
 
   it('another instance needs reset: true; disconnect returns to the first run', async () => {
