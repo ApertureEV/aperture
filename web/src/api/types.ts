@@ -1528,5 +1528,5 @@ export type FsdSummary = Schemas['FsdSummary']
 export type Connectivity = Schemas['Connectivity']
 export type ConnectivityProvider = Schemas['ConnectivityProvider']
 export type ConnectedVehicle = Schemas['ConnectedVehicle']
-export type ProviderId = Schemas['ProviderId']
+// ProviderId is exported at the top (shared with vehicle profiles, #71).
 export type ProviderStatus = Schemas['ProviderStatus']
