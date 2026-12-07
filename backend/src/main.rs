@@ -59,6 +59,14 @@ async fn main() -> anyhow::Result<()> {
     if aperture::egress::init_ultra_secure_from_env() {
         tracing::warn!("Ultra Secure Mode is on (APERTURE_ULTRA_SECURE): no vehicle controls, no internet access");
     }
+    // APERTURE_INTERNET_ACCESS=off: internet access for external purposes off and locked.
+    if !cfg.internet_access {
+        aperture::ultra_secure::lock_internet_off();
+        tracing::warn!("internet access is off (APERTURE_INTERNET_ACCESS)");
+    }
+    if cfg.allow_ui_secrets {
+        tracing::warn!("APERTURE_ALLOW_UI_SECRETS is on: API keys and Privacy & Security switches can be changed in Settings");
+    }
     // View-only mode (APERTURE_VIEW_ONLY=on): no mutating route is registered, locked on.
     if cfg.view_only {
         aperture::ultra_secure::lock_view_only();
@@ -151,6 +159,23 @@ async fn main() -> anyhow::Result<()> {
             state.cfg.state_dir.display(),
             state.cfg.master_key_path.display()
         );
+    }
+    // Keys saved in Settings by an earlier version keep working (read-only unless APERTURE_ALLOW_UI_SECRETS).
+    if !state.cfg.allow_ui_secrets {
+        use aperture::secrets_file::{TESLA_REFRESH_SEED, TESLA_REFRESH_TOKEN, UI_KEYS};
+        // A rotated refresh token with a chain seed descends from the env token: not a Settings entry.
+        let rotated = state.secrets.get(TESLA_REFRESH_SEED).is_some();
+        let saved: Vec<&str> = UI_KEYS
+            .into_iter()
+            .filter(|k| state.secrets.get(k).is_some() && !(rotated && *k == TESLA_REFRESH_TOKEN))
+            .collect();
+        if !saved.is_empty() {
+            tracing::info!(
+                vars = ?saved,
+                "keys saved in Settings by an earlier version are still used (read-only); move them to the environment \
+                 or _FILE secrets. See docs/SECRETS.md"
+            );
+        }
     }
     // Encrypt Ion history / raw Tesla JSON rows written before the master key existed.
     if let (Some(p), Some(k)) = (&app_db, master_key) {
