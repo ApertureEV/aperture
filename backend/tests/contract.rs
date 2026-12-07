@@ -155,7 +155,8 @@ async fn every_route_requires_auth_and_csrf() {
 async fn view_only_blocks_every_mutating_route() {
     let kv = KvStore::memory_only();
     kv.put("security", json!({"view_only": true})).await;
-    let app = app_with(&[], kv);
+    // One request per route exceeds the default burst (120) once the API has that many routes.
+    let app = app_with(&[("APERTURE_RATE_LIMIT", "off")], kv);
     let mut blocked = 0;
     for (m, uri, path) in operations().into_iter().filter(|o| o.2 != "/api/v1/stream") {
         if command_route(&path) || (m == Method::PUT && path == "/api/v1/security") {
