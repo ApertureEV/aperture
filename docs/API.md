@@ -1216,6 +1216,7 @@ interface CommandLogEntry {
 | PUT | `/api/v1/mirror/config` | `MirrorStatus` | body `MirrorConfigInput`; runs the test first (400 `mirror_test_failed`); switches to mirror mode without a restart; 409 `set_via_env` / `teslamate_mode` / `no_app_database` / `mirror_not_empty` (another instance's data: resend with `reset: true`) / `busy` / `not_a_mirror_database` / `encryption_key_missing` / `state_not_writable`; strict rate limit |
 | DELETE | `/api/v1/mirror/config` | `MirrorStatus` | UI-saved config only (409 `set_via_env`): stops syncing and forgets the URL, user and token; the mirrored data stays |
 | GET | `/api/v1/connectivity` | `Connectivity` | every provider, status, vehicles, mirror counts |
+| POST | `/api/v1/connectivity/rivianmate/sync` | 202 `Connectivity` | wakes the RivianMate mirror now (background); 400 `rivianmate_not_configured` |
 | GET | `/api/v1/drives/:id/fsd` | `DriveFsd` | |
 | GET | `/api/v1/cars/:id/insights/fsd` | `FsdSummary` | `from,to` (drives starting in the window) |
 | GET | `/api/v1/cars/:id/heatmap` | `Heatmap` | `from,to,drive_ids=1,2,3,resolution (6..11),metric` |
@@ -1835,8 +1836,28 @@ TeslaMate in AVD terms (for read paths that serve several makes, #55): `cars`→
 position), `positions`→`veh_positions` (+ `battery_level`→`veh_battery.soc`), `charging_processes`→`veh_charges`
 (`charge_energy_added/used`; `kind` from `charges.fast_charger_present`), `charges`→`veh_charge_points`, `states`→`veh_states`.
 
-Mirror adapters add their own subsection here (RivianMate is next). Until a provider has an adapter it is
-reported as `planned`.
+**RivianMate** (github.com/blike/rivianmate, GPL-3.0; Aperture uses none of its code). No public API and no MQTT, so
+Aperture reads its Postgres:
+- Env `APERTURE_RIVIANMATE_DATABASE_URL` (or `_FILE`) = `postgres://user:password@host:5432/rivianmate`. Use a
+  read-only role with `SELECT` on `vehicles, drives, location_points, charging_sessions, charging_curve_points,
+  state_fields, state_changes` only (docs/RIVIANMATE.md). Never read: `rivian_account` (encrypted Rivian tokens),
+  `app_settings`, `parallax_*`, `ota_release_notes`. The session is `default_transaction_read_only=on`.
+- Internal network only: the host must resolve to a private or loopback address (tailnet only with
+  `APERTURE_EGRESS_ALLOW_TAILNET=1`); any public address in the answer refuses it, and the connection goes to the checked
+  address (`hostaddr`; the host name is kept for TLS, so `sslmode=require/verify-full` work and verify-full checks the
+  certificate against the host name). No new internet host; allowed in Ultra Secure Mode. Not an `egress.rs` purpose (Postgres, not HTTP).
+- Sync every 5 min (and on `POST …/rivianmate/sync`): first a check that every column read exists
+  (`schema_missing`, status `error`, nothing written), then per vehicle: new drives/charges by id plus those started in
+  the last 3 days again (RivianMate fills addresses/weather/end values later), GPS points and state changes from the last
+  mirrored one (1 h overlap). Idempotent upserts.
+- Mapping: `drives.*_mileage_m`/1000 → odometer km; `energy_kwh` = (start − end SoC) × `battery_capacity_kwh`;
+  `max_speed_kmh` = max of the drive's `location_points.speed_kmh`; address = "place, address".
+  `charging_sessions.energy_kwh` → `energy_used_kwh`, `pack_kwh` (else `energy_kwh`) → `energy_added_kwh`; `kind` = DC
+  when peak (else average) power > 22.5 kW; `network` = `vendor`, or "Rivian" for `charger_type = rivian_charger`.
+  Curve: one `charging_curve_points.source` per session, best first `observed, push_live, graph, push_chart, roamer,
+  electrafi, legacy`; `forecast` never. `powerState` `sleep` → asleep, `standby/ready/go/vehicle_reset` → online
+  (consecutive equal states merge). `batteryLevel, distanceToEmpty, batteryCapacity, vehicleMileage` → `veh_battery`.
+- Mirrored data is not shown on the dashboard, drives or charging pages yet (multi-vehicle read paths, #55).
 
 ## Car control (TeslaMateApi, optional)
 

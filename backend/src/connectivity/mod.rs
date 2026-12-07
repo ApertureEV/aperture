@@ -1,13 +1,16 @@
 //! Vehicle connectivity: where vehicle data comes from (docs/API.md "Vehicle connectivity").
 //!
 //! * **TeslaMate**: Aperture reads TeslaMate's own database (the original data source).
-//! * Other loggers (RivianMate first, then LucidMate, BYDMate, XiaomiMate …) are mirrored
-//!   read-only into the source-neutral AVD tables ([`avd`]) in Aperture's database. Until an
-//!   adapter exists they are listed as planned.
+//! * **RivianMate**: mirrored read-only from its Postgres into the source-neutral AVD tables
+//!   ([`avd`]) in Aperture's database ([`rivianmate`]).
+//! * LucidMate, BYDMate, XiaomiMate …: listed as planned; no code yet.
 //!
 //! Every provider is reached on the internal network only; none adds an internet host.
 
 pub mod avd;
+pub mod rivianmate;
+
+use std::sync::Arc;
 
 use serde::Serialize;
 use sqlx::PgPool;
@@ -88,13 +91,14 @@ pub struct Connectivity {
 /// Runtime of the mirror providers.
 #[derive(Debug, Default)]
 pub struct Providers {
+    pub rivianmate: Option<Arc<rivianmate::RivianMate>>,
     /// Set once the AVD tables exist; a failure is not cached (retried on the next call).
     schema: OnceCell<()>,
 }
 
 impl Providers {
-    pub fn new(_cfg: &crate::config::Config) -> Self {
-        Self { schema: OnceCell::new() }
+    pub fn new(cfg: &crate::config::Config) -> Self {
+        Self { rivianmate: cfg.rivianmate.clone().map(|c| Arc::new(rivianmate::RivianMate::new(c))), schema: OnceCell::new() }
     }
 }
 
@@ -113,8 +117,7 @@ pub async fn ensure_schema(pool: &PgPool, no_migrate: bool) -> bool {
 }
 
 impl Providers {
-    /// Whether the AVD tables are ready (created on first use).
-    pub async fn schema_ready(&self, pool: &PgPool, no_migrate: bool) -> bool {
+    async fn schema_ready(&self, pool: &PgPool, no_migrate: bool) -> bool {
         self.schema.get_or_try_init(|| async { if ensure_schema(pool, no_migrate).await { Ok(()) } else { Err(()) } }).await.is_ok()
     }
 }
@@ -176,12 +179,51 @@ async fn teslamate(st: &AppState) -> ConnectivityProvider {
     p
 }
 
+async fn rivianmate(st: &AppState) -> ConnectivityProvider {
+    let mut p = planned(ProviderId::Rivianmate, "RivianMate", "Rivian");
+    p.setup_env = Some("APERTURE_RIVIANMATE_DATABASE_URL");
+    let Some(rm) = &st.providers.rivianmate else {
+        p.status = ProviderStatus::NotConfigured;
+        return p;
+    };
+    p.host = Some(rm.cfg.display.clone());
+    p.config_source = Some(if st.cfg.from_file("APERTURE_RIVIANMATE_DATABASE_URL") { "file" } else { "env" });
+    let run = rm.run_state();
+    p.syncing = run.running;
+    p.schema_missing = run.schema_missing;
+    p.status = ProviderStatus::Pending;
+    let Some(pool) = st.app_db.as_ref().map(|a| a.pg()) else {
+        p.status = ProviderStatus::Error;
+        p.last_error = Some("Aperture has no database to mirror RivianMate into".into());
+        return p;
+    };
+    if !st.providers.schema_ready(pool, st.cfg.no_migrate).await {
+        p.status = ProviderStatus::Error;
+        p.last_error = Some("the vehicle data tables are not available".into());
+        return p;
+    }
+    if let Ok(Some((last, ok, err))) = avd::sync_row(pool, rivianmate::SOURCE).await {
+        p.last_sync_at = last.map(Ts);
+        p.last_success_at = ok.map(Ts);
+        p.status = if err.is_some() { ProviderStatus::Error } else if ok.is_some() { ProviderStatus::Connected } else { ProviderStatus::Pending };
+        p.last_error = err;
+    }
+    p.counts = avd::counts(pool, rivianmate::SOURCE).await.ok();
+    p.vehicles = avd::vehicles(pool, rivianmate::SOURCE)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(_, name, model, model_year)| ConnectedVehicle { name, model, model_year })
+        .collect();
+    p
+}
+
 /// `GET /api/v1/connectivity`.
 pub async fn report(st: &AppState) -> Connectivity {
     Connectivity {
         providers: vec![
             teslamate(st).await,
-            planned(ProviderId::Rivianmate, "RivianMate", "Rivian"),
+            rivianmate(st).await,
             planned(ProviderId::Lucidmate, "LucidMate", "Lucid"),
             planned(ProviderId::Bydmate, "BYDMate", "BYD"),
             planned(ProviderId::Xiaomimate, "XiaomiMate", "Xiaomi"),
@@ -189,7 +231,12 @@ pub async fn report(st: &AppState) -> Connectivity {
     }
 }
 
-/// Starts the background mirror tasks of the configured providers (none yet).
-pub fn spawn_background(_st: &AppState) -> Vec<tokio::task::JoinHandle<()>> {
-    Vec::new()
+/// Starts the background mirror tasks of the configured providers.
+pub fn spawn_background(st: &AppState) -> Vec<tokio::task::JoinHandle<()>> {
+    let mut out = Vec::new();
+    if let Some(rm) = st.providers.rivianmate.clone() {
+        tracing::info!(host = %rm.cfg.display, "rivianmate: mirroring read-only from the internal network every 5 min");
+        out.push(tokio::spawn(rivianmate::run_background(rm, st.app_db.as_ref().map(|a| a.pg().clone()), st.cfg.no_migrate)));
+    }
+    out
 }
