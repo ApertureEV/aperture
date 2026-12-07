@@ -13,6 +13,8 @@ const base: SecuritySettings = {
   encryption: { at_rest: true, master_key: 'present', scheme: 'age', plaintext_pending: false, ion_history: true, tesla_raw_json: true },
   view_only: false,
   view_only_locked: false,
+  internet_locked: false,
+  ui_secrets: true,
 }
 const on: SecuritySettings = { ...base, ultra_secure: true, effective: { internet: false, vehicle_controls: false } }
 const locked: SecuritySettings = { ...on, locked: true }

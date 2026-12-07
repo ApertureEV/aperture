@@ -11,13 +11,29 @@ export function isExternal(source: SecretSource | undefined): boolean {
 
 /** Badge for a secret set outside Settings, or null. */
 export function sourceBadge(source: SecretSource | undefined): string | null {
-  return source === 'env' ? 'Set via environment' : source === 'file' ? 'Set by file (_FILE)' : null
+  return source === 'env' ? 'Configured via environment' : source === 'file' ? 'Configured by file (_FILE)' : null
 }
 
-/** "Set via environment" / "Set by file (_FILE)" / "Saved in Settings" / "Not set". */
-export function sourceLabel(key: { configured: boolean; source: SecretSource }): string {
-  if (!key.configured) return 'Not set'
-  return sourceBadge(key.source) ?? 'Saved in Settings'
+/**
+ * "Configured via environment" / "Configured by file (_FILE)" / "Saved in Settings" / "Not configured".
+ * Without the APERTURE_ALLOW_UI_SECRETS opt-in (`uiSecrets` false) a `settings` key was saved by an
+ * earlier version: "Saved in an earlier version".
+ */
+export function sourceLabel(key: { configured: boolean; source: SecretSource }, uiSecrets = true): string {
+  if (!key.configured) return 'Not configured'
+  return sourceBadge(key.source) ?? (uiSecrets ? 'Saved in Settings' : 'Saved in an earlier version')
+}
+
+/**
+ * #54: API keys come from the environment unless APERTURE_ALLOW_UI_SECRETS=true. The one-line "how to
+ * change it" under a status-only key row.
+ */
+export function envOnlyHint(envVar: string | null | undefined, key?: { configured: boolean; source: SecretSource }): string {
+  const v = envVar ?? 'the provider variable'
+  const file = envVar ? `${envVar}_FILE` : '_FILE'
+  if (key?.configured && key.source === 'settings')
+    return `Saved by an earlier version and still used. Move it to ${v} (or ${file}) on the server.`
+  return `Set ${v} (or ${file}) on the server and restart Aperture.`
 }
 
 /** Why a secret set via env or `_FILE` can't be changed here, or null. */

@@ -28,8 +28,8 @@ describe('dcfc helpers', () => {
   it('only ever shows the last four characters', () => {
     expect(maskedKey('xxxx')).toBe('••••xxxx')
     expect(keySourceLabel(settings({}).key)).toBe('Saved in Settings')
-    expect(keySourceLabel(settings({ source: 'env' }).key)).toBe('Set via environment')
-    expect(keySourceLabel(settings({ configured: false, source: null, last4: null }).key)).toBe('Not set')
+    expect(keySourceLabel(settings({ source: 'env' }).key)).toBe('Configured via environment')
+    expect(keySourceLabel(settings({ configured: false, source: null, last4: null }).key)).toBe('Not configured')
   })
 
   it('explains read-only keys', () => {
