@@ -151,6 +151,34 @@ interface Car {
   exterior_color: string | null; wheel_type: string | null;
   free_supercharging: boolean;
   battery_capacity_kwh: number | null; // estimate: from recent charges, (energy_added / ΔSoC%) × 100, median of last 20 with ΔSoC ≥ 20; else null
+  source: ProviderId /* which data provider (logger) records this car */;
+  nickname: string | null /* Aperture-owned (aperture.vehicle_profiles in Aperture's database), e.g. "Steve's"; never written to TeslaMate */;
+  note: string | null     /* Aperture-owned free text, e.g. "Lease ends 2027-06" */;
+  label: string           /* what the UI shows: nickname ?? name ?? "Car {id}" */;
+}
+// `source`: Vehicle Connectivity's `ProviderId` (below), one enum for both. Cars from /cars are "teslamate" today;
+// other providers' vehicles join when they are listed here. Aperture-owned per-vehicle data (profiles, driver
+// assignments) is keyed by (source, car id).
+// PUT /cars/:id/profile body. Trimmed; empty string → null. nickname ≤ 40 chars, note ≤ 500 chars, no control chars
+// (newlines allowed in note).
+interface VehicleProfileInput { nickname: string | null; note: string | null }
+
+// ---- Garage: combined statistics over several cars ("All vehicles"). `car_ids` query: comma-separated
+// positive ids, optional (default: every car), ≤ 100, duplicates ignored; an id that is not a car → 404.
+interface GarageCarSummary { car_id: number; odometer_km: number | null; lifetime: CarSummary["lifetime"]; last_30d: CarSummary["last_30d"] }
+interface GarageSummary {
+  car_ids: number[] /* the cars included, in Car[] order */;
+  lifetime: CarSummary["lifetime"] /* sums over the cars; efficiency is distance-weighted; cost null only when every car's is null */;
+  last_30d: CarSummary["last_30d"];
+  cars: GarageCarSummary[] /* one per included car, same order as car_ids */;
+}
+interface GarageDriveStats extends DriveStats {
+  car_ids: number[];
+  by_car: { car_id: number; drives: number; distance_km: number; duration_min: number; energy_kwh: number; efficiency_wh_km: number | null }[];
+}
+interface GarageChargeStats extends ChargeStats {
+  car_ids: number[];
+  by_car: { car_id: number; sessions: number; energy_added_kwh: number; cost: number | null; avg_cost_per_kwh: number | null }[];
 }
 
 // Departure planner ("Time to go"), stored in aperture.settings under key `departure:{car_id}`
@@ -1090,6 +1118,10 @@ interface CommandLogEntry {
 | PUT | `/api/v1/security` | `SecuritySettings` | body see `SecuritySettings`; applied at once (egress + vehicle-controls gate); 400 `confirmation_required`, 409 `ultra_secure_locked` |
 | GET | `/api/v1/map/config` | `MapConfig` | |
 | GET | `/api/v1/cars` | `Car[]` | |
+| PUT | `/api/v1/cars/:id/profile` | `Car` | body `VehicleProfileInput`; stored in Aperture's own database (`aperture.vehicle_profiles`), never in TeslaMate; 503 `profile_store_unavailable` without it |
+| GET | `/api/v1/garage/summary` | `GarageSummary` | `car_ids` (see Garage); lifetime + last 30 days, combined and per car |
+| GET | `/api/v1/garage/drives/stats` | `GarageDriveStats` | `car_ids,from,to,bucket` (default `month`); same rules as the per-car stats, over the set |
+| GET | `/api/v1/garage/charges/stats` | `GarageChargeStats` | `car_ids,from,to,bucket`; `by_location` merges the cars |
 | GET | `/api/v1/cars/:id/state` | `LiveState` | MQTT cache; falls back to latest DB position/state |
 | GET | `/api/v1/cars/:id/summary` | `CarSummary` | |
 | GET | `/api/v1/cars/:id/departure` | `DeparturePlan` | defaults `{enabled:false,time:"08:00",days:[1,2,3,4,5],timezone:"UTC",target_soc:null}` |

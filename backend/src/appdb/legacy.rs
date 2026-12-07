@@ -37,6 +37,7 @@ pub const TABLES: &[&str] = &[
     "fx_rates",
     "vehicle_vin_decodes",
     "vehicle_recalls",
+    "vehicle_profiles",
     "ai_conversations",
     "ai_messages",
     "ai_proposals",

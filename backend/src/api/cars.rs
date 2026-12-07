@@ -14,7 +14,7 @@ use crate::{
 /// All cars in TeslaMate.
 #[utoipa::path(get, path = "/api/v1/cars", tag = "cars", responses((status = 200, description = "Cars", body = Vec<cars::Car>)))]
 pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<cars::Car>>> {
-    Ok(Json(cars::list(st.pool()?).await?))
+    Ok(Json(super::garage::load_cars(&st).await?))
 }
 
 /// The car's live state (MQTT, else the latest database row).
