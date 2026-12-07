@@ -100,6 +100,12 @@ describe('Privacy & Security: status only by default', () => {
     expect(html).toContain('aria-label="Internet Access: On"')
   })
 
+  it('while loading: no switch at all (never a control that would answer 409 env_only)', () => {
+    const html = render(createElement(PrivacySection), { uiSecrets: false })
+    expect(html).toContain('data-env-security-loading')
+    expect(html).not.toContain('role="switch"')
+  })
+
   it('a stricter switch saved by an earlier version stays in force and says so', () => {
     const s: SecuritySettings = { ...mockSecurity(), ultra_secure: true, effective: { internet: false, vehicle_controls: false } }
     const html = render(createElement(PrivacySection), { uiSecrets: false, security: s })

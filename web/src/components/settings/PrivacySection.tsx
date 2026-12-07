@@ -195,8 +195,16 @@ export function EnvSecurityGroup({ s }: { s: SecuritySettings }) {
 
 /** Settings → Privacy & Security. */
 export function PrivacySection({ advanced = false }: { advanced?: boolean }) {
-  const sec = useSecurity().data
+  const q = useSecurity()
+  const sec = q.data
   if (advanced) return <PrivacyAdvanced />
+  // Status only until the server says the opt-in is on: never show switches that would answer 409 env_only.
+  if (!sec && !q.isError)
+    return (
+      <SettingsGroup data-env-security-loading>
+        <LoadingRows n={4} />
+      </SettingsGroup>
+    )
   if (sec && !sec.ui_secrets)
     return (
       <div className="space-y-7">
