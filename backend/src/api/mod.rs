@@ -15,6 +15,7 @@ pub mod command_doc;
 #[cfg(feature = "car-control")]
 mod commands;
 mod dcfc;
+mod drivers;
 mod drives;
 mod fleet;
 mod garage;
@@ -246,7 +247,7 @@ pub mod rules {
         printable(v, false)
     }
 
-    /// A name people type (geofence, MCP client): printable text without `<` or `>` (docs/API.md
+    /// A name people type (geofence, MCP client, driver, vehicle nickname): printable text without `<` or `>` (docs/API.md
     /// "Implementation notes"). Defence in depth: names are only ever returned as JSON and shown as text.
     pub fn name(v: &str, _: &()) -> garde::Result {
         printable(v, false)?;
@@ -255,6 +256,11 @@ pub mod rules {
 
     pub fn opt_text(v: &Option<String>, _: &()) -> garde::Result {
         v.as_deref().map_or(Ok(()), |s| printable(s, false))
+    }
+
+    /// An optional name or short note people type (driver note/login): like [`name`].
+    pub fn opt_name(v: &Option<String>, _: &()) -> garde::Result {
+        v.as_deref().map_or(Ok(()), |s| name(s, &()))
     }
 
     pub fn multiline(v: &str, _: &()) -> garde::Result {
@@ -392,6 +398,11 @@ fn protected_routes(read_only: bool, st: Option<&AppState>) -> OpenApiRouter<App
         .add(routes!(charges::network_curve))
         .add(routes!(charges::detail))
         .add(routes!(charges::patch))
+        // drivers (profiles; clock-in/out groundwork)
+        .add(routes!(drivers::list))
+        .add(routes!(drivers::create))
+        .add(routes!(drivers::update))
+        .add(routes!(drivers::delete))
         // DCFC Tracker
         .add(routes!(dcfc::get_suggestion))
         .add(routes!(dcfc::accept))
