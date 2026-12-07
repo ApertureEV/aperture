@@ -108,14 +108,26 @@ services:
       APERTURE_AUTH: tailscale
       APERTURE_ALLOWED_USERS: ${APERTURE_ALLOWED_USERS:-}
       APERTURE_ULTRA_SECURE: ${APERTURE_ULTRA_SECURE:-}
+      APERTURE_INTERNET_ACCESS: ${APERTURE_INTERNET_ACCESS:-}
+      # API keys come from here (Settings shows status only; prefer <VAR>_FILE, docs/SECRETS.md):
       APERTURE_DCFC_API_KEY: ${APERTURE_DCFC_API_KEY:-}
+      APERTURE_EIA_API_KEY: ${APERTURE_EIA_API_KEY:-}
+      APERTURE_ANTHROPIC_API_KEY: ${APERTURE_ANTHROPIC_API_KEY:-}
+      APERTURE_OPENAI_API_KEY: ${APERTURE_OPENAI_API_KEY:-}
+      APERTURE_GEMINI_API_KEY: ${APERTURE_GEMINI_API_KEY:-}
+      APERTURE_NOTIFY_URL: ${APERTURE_NOTIFY_URL:-}
+      APERTURE_NOTIFY_TOKEN: ${APERTURE_NOTIFY_TOKEN:-}
+      APERTURE_TESLEMETRY_TOKEN: ${APERTURE_TESLEMETRY_TOKEN:-}
+      APERTURE_MYTESLAMATE_TOKEN: ${APERTURE_MYTESLAMATE_TOKEN:-}
+      APERTURE_TESLA_REFRESH_TOKEN: ${APERTURE_TESLA_REFRESH_TOKEN:-}
+      APERTURE_ALLOW_UI_SECRETS: ${APERTURE_ALLOW_UI_SECRETS:-}   # opt-in: edit keys in Settings instead
       APERTURE_CAR_CONTROL: ${APERTURE_CAR_CONTROL:-}
       TESLAMATEAPI_URL: ${TESLAMATEAPI_URL:-}
       TESLAMATEAPI_TOKEN: ${TESLAMATEAPI_TOKEN:-}
     # Master key for encryption at rest (docs/SECRETS.md): /run/secrets/aperture_master_key.
     secrets: [aperture_master_key, aperture_db_password]
     volumes:
-      # Holds secrets.age (keys entered in Settings, encrypted):  mkdir -p state && sudo chown 65532:65532 state
+      # Holds secrets.age (rotated Tesla token, opt-in Settings keys; encrypted):  mkdir -p state && sudo chown 65532:65532 state
       - ./state:/data/state
       - ./tiles:/data/tiles:ro                     # optional offline basemap (basemap.pmtiles)
 

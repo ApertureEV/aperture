@@ -122,8 +122,13 @@ example allowlist must stay a subset of the allowlist in `egress.rs`; `scripts/c
 - **No vehicle controls.** Car control is disabled before any TeslaMateApi variable is read, whatever `APERTURE_CAR_CONTROL` says and whichever image you run.
 - **It can't be turned off from Settings.** `/api/v1/health` reports `egress.internet_access=false` and `egress.ultra_secure_locked=true`, and the startup log says so.
 
-Internal services (TeslaMate DB/MQTT, ntfy, a local AI model) keep working. Without the env var, **Settings → Privacy & Security** has the same switch: Ultra Secure Mode, plus separate Internet
-Access and Vehicle Controls switches. They are stored in `aperture.settings` (`security`) and applied at startup and on
-every change (`egress::set_internet_access(!ultra_secure && internet_access)` and the vehicle-controls gate in
-`backend/src/control`). Turning Ultra Secure on is instant; turning it off needs a confirmation. See docs/API.md
-"Ultra Secure Mode".
+Internal services (TeslaMate DB/MQTT, ntfy, a local AI model) keep working.
+
+`APERTURE_INTERNET_ACCESS=off` blocks only the internet half (every external purpose, same Cloudflare exception) and
+leaves car control to `APERTURE_CAR_CONTROL`. It is locked for the life of the process too.
+
+These switches come from the environment (#54). **Settings → Privacy & Security** shows View-only mode, Ultra Secure
+Mode, Internet Access and Vehicle Controls as read-only status with the variable that sets each one. A stricter state
+that an earlier version saved in `aperture.settings` (`security`) still applies on top of the environment, so an
+upgrade never loosens anything. `APERTURE_ALLOW_UI_SECRETS=true` brings back the in-app switches (and in-app API keys):
+turning Ultra Secure on is instant, turning it off needs a confirmation. See docs/API.md "Ultra Secure Mode".

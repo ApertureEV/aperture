@@ -18,14 +18,44 @@ The compose files expect this file (compose refuses to start without it); to run
 remove the `secrets:` entries from your compose file. Back up `secrets/master.key` **somewhere other than** your
 `state/` backups. Settings → Privacy & Security shows "Encryption: On (age)".
 
+## API keys come from the environment
+
+API keys (Ion's AI providers, DCFC Tracker, EIA, the notification URL and token, Tesla connection tokens) and the
+Privacy & Security switches are set on the server, not in the app. Settings shows only a status, never a value
+(not even the last 4 characters) and never an input:
+
+- *Configured via environment* / *Configured by file (_FILE)*: set by `VAR` / `VAR_FILE`;
+- *Saved in an earlier version*: saved in Settings before this change; still used, read-only (see below);
+- *Not configured*: the row names the variable to set.
+
+Why: no API can write a key or loosen a switch, so a stolen browser session, an XSS or a CSRF bug can't point Ion at
+someone else's account, burn your DCFC quota or turn Ultra Secure Mode off, and keys are never typed into a browser.
+Every deployment target we document (Docker compose `.env`, Docker secrets, Railway/Render/Unraid/Portainer variable
+editors) can set env vars; change one and restart (or redeploy) Aperture.
+
+**Opt-in:** `APERTURE_ALLOW_UI_SECRETS=true` brings back saving and removing keys in Settings (into `secrets.age`, see
+below) and the Privacy & Security switches. Use it only if you really can't set env vars; the startup log warns while
+it is on. Even then the app never shows a key again.
+
+**Upgrading with keys saved in Settings:** they keep working. Startup logs the variable names (never values) once;
+move each key into the environment or a `_FILE` secret when convenient (you can copy it from your provider's
+dashboard again). A Privacy & Security switch that an earlier version saved stricter than your environment (for
+example Ultra Secure Mode on) stays in force; to undo it, start once with `APERTURE_ALLOW_UI_SECRETS=true`, turn it off,
+then remove the variable again.
+
+Not affected: the client id of a Tesla developer app, the local AI server URL, and every non-secret setting (on/off,
+mode, caps, events) stay editable in Settings. Aperture itself still writes the **rotated Tesla refresh token** to
+`secrets.age` (it is single use).
+
 ## Where secrets come from
 
 For every secret Aperture checks, in order:
 
-1. the plain environment variable, e.g. `APERTURE_ANTHROPIC_API_KEY` (shown as *Set via environment*);
+1. the plain environment variable, e.g. `APERTURE_ANTHROPIC_API_KEY` (shown as *Configured via environment*);
 2. `<VAR>_FILE`, e.g. `APERTURE_ANTHROPIC_API_KEY_FILE=/run/secrets/anthropic`: the file's content with trailing
-   newlines trimmed, the same convention as the official Postgres image (shown as *Set by file*);
-3. `$APERTURE_STATE_DIR/secrets.age`: keys saved in Settings (shown as *Saved in Settings*).
+   newlines trimmed, the same convention as the official Postgres image (shown as *Configured by file (_FILE)*);
+3. `$APERTURE_STATE_DIR/secrets.age`: the rotated Tesla refresh token, and keys saved in Settings by an earlier
+   version or with `APERTURE_ALLOW_UI_SECRETS=true`.
 
 **Prefer `_FILE` with Docker secrets** over plain env values: env values show up in `docker inspect` and in the
 environment of every process in the container. A `_FILE` that is set but unreadable or empty stops Aperture at
@@ -64,7 +94,7 @@ secrets:
 
 | Data | Without a master key | With a master key |
 |---|---|---|
-| Keys saved in Settings | Not possible: saving returns 409 `encryption_key_missing` (never written in plaintext) | `state/secrets.age`, age-encrypted, mode 0600, atomic writes (temp file, fsync, rename) |
+| Keys saved in Settings (opt-in) | Not possible: saving returns 409 `encryption_key_missing` (never written in plaintext) | `state/secrets.age`, age-encrypted, mode 0600, atomic writes (temp file, fsync, rename) |
 | Keys from env / `_FILE` | Work | Work (they win over `secrets.age`) |
 | Rotated Tesla refresh token | Kept in memory only: re-enter a token after a restart | Saved in `secrets.age` on every rotation |
 | Ion conversations (titles and messages) | Not stored: kept in memory (last 20), gone on restart | Stored in the DB, encrypted per value |
@@ -92,8 +122,8 @@ single leaked backup doesn't expose your keys.
 
 ### If you lose the master key
 
-There is no recovery. Move `state/secrets.age` away, create a new key with `aperture keygen`, restart, and re-enter
-the keys in Settings (or provide them by env / `_FILE`). Ion history and stored raw Tesla JSON encrypted with the
+There is no recovery. Move `state/secrets.age` away, create a new key with `aperture keygen`, restart, and provide the keys by env / `_FILE`
+(or re-enter them in Settings with the opt-in). Ion history and stored raw Tesla JSON encrypted with the
 old key can't be read: they show as "(encrypted with a different master key)" until you delete them. If a **wrong**
 key is mounted while `secrets.age` exists, Aperture refuses to start rather than overwrite it.
 
@@ -135,6 +165,7 @@ remove it first with `aperture drop-legacy-schema --yes`.
 
 ## What the API returns
 
-Never a secret. Each key is reported as `{configured, source: "env" | "file" | "settings", last4}`.
+Never a secret, nor part of one. Each key is reported as `{configured, source: "env" | "file" | "settings"}` (`last4`
+is always null). `GET /api/v1/settings` reports `ui_secrets` (the opt-in).
 `GET /api/v1/security` includes `encryption: {at_rest, master_key: "present" | "missing", scheme: "age",
 plaintext_pending, ion_history, tesla_raw_json}`.
