@@ -83,7 +83,8 @@ function Provider({ p }: { p: ConnectivityProvider }) {
           </span>
         </SettingsRow>
       ) : null}
-      {p.mode === 'mirror' && configured ? (
+      {/* Only RivianMate's mirror syncs from here; a mirrored TeslaMate (TeslaMateApi) is managed in Data source. */}
+      {p.id === 'rivianmate' && configured ? (
         <SettingsRow label="Last sync" hint={p.last_success_at ? `Last successful ${relative(p.last_success_at)}` : undefined}>
           <div className="flex items-center gap-3">
             <span className="text-[15px] text-muted">{p.last_sync_at ? relative(p.last_sync_at) : 'Not yet'}</span>

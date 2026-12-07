@@ -29,6 +29,16 @@ describe('Settings → Vehicle Connectivity', () => {
     expect(html).not.toMatch(/<img|<svg[^>]*data-make-badge/)
   })
 
+  it('a mirrored TeslaMate (TeslaMateApi) gets no Sync now button: that would sync RivianMate', () => {
+    const c = connectivity()
+    c.providers[0] = { ...c.providers[0], mode: 'mirror', host: 'teslamateapi.example', last_sync_at: new Date().toISOString() }
+    c.providers[1] = { ...c.providers[1], status: 'not_configured', host: null, counts: null, vehicles: [], last_sync_at: null, last_success_at: null }
+    const html = render(c)
+    expect(html).toContain('Manage it in Data source')
+    expect(html).not.toContain('Sync now')
+    expect(html).not.toContain('Last sync')
+  })
+
   it('not set up: shows the variable to set; error: shows the reason and missing columns hint', () => {
     const c = connectivity()
     c.providers[1] = { ...c.providers[1], status: 'not_configured', host: null, counts: null, vehicles: [], last_sync_at: null, last_success_at: null }
