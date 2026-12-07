@@ -63,6 +63,8 @@ pub struct AppState {
     pub schema: Arc<crate::db::schema_check::SchemaWatch>,
     /// TeslaMateApi mirror (`APERTURE_SOURCE=teslamateapi`); inert in `teslamate` mode.
     pub mirror: Arc<crate::mirror::Mirror>,
+    /// Vehicle connectivity: mirrored providers (RivianMate), read on the internal network only.
+    pub providers: Arc<crate::connectivity::Providers>,
 }
 
 impl AppState {
@@ -94,7 +96,9 @@ impl AppState {
         let ai_commands: Option<Vec<String>> = None;
         #[cfg(feature = "car-control")]
         let smart_charge = control.as_ref().map(|_| Arc::new(crate::smart_charge::scheduler::SmartChargeRuntime::new()));
+        let providers = Arc::new(crate::connectivity::Providers::new(&cfg));
         Self {
+            providers,
             #[cfg(feature = "car-control")]
             control,
             #[cfg(feature = "car-control")]

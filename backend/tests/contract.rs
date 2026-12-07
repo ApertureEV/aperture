@@ -345,3 +345,15 @@ async fn rate_limits() {
         assert_eq!(s, StatusCode::OK);
     }
 }
+
+/// Settings → Vehicle Connectivity without any database: every provider listed, in order.
+#[tokio::test]
+async fn connectivity_lists_every_provider() {
+    let (s, v) = send(&app(&[]), req(&Method::GET, "/api/v1/connectivity", false, None)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let ids: Vec<&str> = v["providers"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["teslamate", "rivianmate", "lucidmate", "bydmate", "xiaomimate"]);
+    assert_eq!(v["providers"][0]["status"], "not_configured");
+    assert_eq!(v["providers"][0]["setup_env"], "DATABASE_URL");
+    assert_eq!(v["providers"][0]["mode"], "direct");
+}

@@ -888,6 +888,22 @@ interface TeslaBillBrief {
 }
 interface TeslaRematchResult { sessions: number; matched: number; applied: number; unmatched: number }
 
+// ---- Vehicle connectivity (Settings → Vehicle Connectivity; see "Vehicle connectivity" below)
+type ProviderId = "teslamate" | "rivianmate" | "lucidmate" | "bydmate" | "xiaomimate";
+type ProviderStatus = "connected" | "pending" /* configured, first sync not done */ | "error" | "not_configured" | "planned";
+interface ConnectedVehicle { name: string | null; model: string | null; model_year: number | null } // never a VIN
+interface ConnectivityCounts { vehicles: number; drives: number; charges: number; positions: number }
+interface ConnectivityProvider {
+  id: ProviderId; name: string /* "RivianMate" */; make: string /* "Rivian" */; status: ProviderStatus;
+  host: string | null /* host:port/database, never user or password */; config_source: "env" | "file" | null;
+  mode: "direct" /* Aperture reads the logger's tables (TeslaMate) */ | "mirror" /* copied into Aperture's database: AVD tables, or TeslaMate's layout for TeslaMateApi (APERTURE_SOURCE=teslamateapi) */;
+  vehicles: ConnectedVehicle[]; counts: ConnectivityCounts | null /* mirror providers */;
+  last_sync_at: ISO | null; last_success_at: ISO | null; last_error: string | null;
+  schema_missing: string[] /* "table.column" the logger's database lacks */; syncing: boolean;
+  setup_env: string | null /* env var that configures it; null for planned providers */;
+}
+interface Connectivity { providers: ConnectivityProvider[] } // always all five, in this order
+
 // ---- FSD miles (Teslemetry only). Samples of the Fleet Telemetry counters SelfDrivingMilesSinceReset (HW4, firmware
 // 2025.44.25.5+, 1-mile steps) and MilesSinceReset, stored in aperture.fsd_samples. An APPROXIMATION: the counter says how
 // many FSD miles were added and roughly when, not when FSD was engaged (there is no engagement-state field).
@@ -1167,6 +1183,7 @@ interface CommandLogEntry {
 | POST | `/api/v1/mirror/test` | `MirrorTestResult` | body `MirrorConfigInput` (`reset` ignored); dry run (`/cars` + `/globalsettings`), stores nothing; upstream failures are 200 `ok: false`; 400 `invalid_request` / `egress_blocked` (self-hosted URL not on the private network); strict rate limit |
 | PUT | `/api/v1/mirror/config` | `MirrorStatus` | body `MirrorConfigInput`; runs the test first (400 `mirror_test_failed`); switches to mirror mode without a restart; 409 `set_via_env` / `teslamate_mode` / `no_app_database` / `mirror_not_empty` (another instance's data: resend with `reset: true`) / `busy` / `not_a_mirror_database` / `encryption_key_missing` / `state_not_writable`; strict rate limit |
 | DELETE | `/api/v1/mirror/config` | `MirrorStatus` | UI-saved config only (409 `set_via_env`): stops syncing and forgets the URL, user and token; the mirrored data stays |
+| GET | `/api/v1/connectivity` | `Connectivity` | every provider, status, vehicles, mirror counts |
 | GET | `/api/v1/drives/:id/fsd` | `DriveFsd` | |
 | GET | `/api/v1/cars/:id/insights/fsd` | `FsdSummary` | `from,to` (drives starting in the window) |
 | GET | `/api/v1/cars/:id/heatmap` | `Heatmap` | `from,to,drive_ids=1,2,3,resolution (6..11),metric` |
@@ -1697,7 +1714,6 @@ Aperture never uses `streaming.myteslamate.com` (it would take over the hosted T
     "Managed on the MyTeslaMate page" link when its provider is `myteslamate`.
   - **Settings → Data source** stays for self-hosted TeslaMate and a self-hosted TeslaMateApi.
   - While the backfill is incomplete, history screens show "Importing your history…" with the progress.
-
 ### Geofences (`MirrorStatus.geofences`)
 
 Released TeslaMateApi versions (upstream 1.25 and the MyTeslaMate fork, checked 2026-12-01) have no geofence
@@ -1762,6 +1778,33 @@ path in `backend/src/geofence_backend.rs`).
   subtitle; `synced` → a subtle "Synced with TeslaMate" note; `synced_read_only` → TeslaMate geofences open
   view-only with the hint "Turn on geofence editing in your TeslaMateApi (ENABLE_GEOFENCE_WRITES)". In both synced
   modes Aperture-only rows show a small "Aperture only" badge, and in `synced` a "Copy to TeslaMate" button.
+
+## Vehicle connectivity
+
+Where vehicle data comes from. TeslaMate stays the default and is read **directly** (its own tables). Other loggers
+are **mirrored** read-only into Aperture's database in one source-neutral layout, **Aperture Vehicle Data (AVD) v1**,
+so every make is described the same way. Not every source has every field; AVD columns are nullable.
+
+AVD v1 (schema `aperture` in Aperture's own database, `AppDb`: `APERTURE_DB_*`, or the legacy/mirror layouts; km, km/h, kWh, kW, °C, metres, SoC 0–100, `timestamptz`):
+
+| Table | Key | Columns |
+|---|---|---|
+| `veh_vehicles` | `id`; unique `(source, source_id)` | `vin, name, make, model, model_year` |
+| `veh_drives` | `(vehicle_id, source_id)` | `started_at, ended_at, distance_km, start/end_odometer_km, start/end_soc, start/end_range_km, energy_kwh, max_speed_kmh, outside_temp_avg_c, elevation_gain_m, start/end_lat/lon, start/end_address` |
+| `veh_positions` | `(vehicle_id, at)` | `lat, lon, speed_kmh, heading_deg, elevation_m, drive_source_id` |
+| `veh_charges` | `(vehicle_id, source_id)` | `started_at, ended_at, energy_added_kwh, energy_used_kwh, start/end_soc, range_added_km, avg/max_power_kw, kind (ac/dc), lat, lon, address, network, is_home, cost, currency` |
+| `veh_charge_points` | `(vehicle_id, charge_source_id, at)` | `power_kw, soc` |
+| `veh_states` | `(vehicle_id, started_at)` | `ended_at, state (online/asleep/offline)` |
+| `veh_battery` | `(vehicle_id, at)` | `soc, range_km, capacity_kwh, odometer_km` (each carried forward) |
+| `veh_sync` | `source` | `last_sync_at, last_success_at, last_error` |
+
+TeslaMate in AVD terms (for read paths that serve several makes, #55): `cars`→`veh_vehicles`, `drives`→`veh_drives`
+(`start_km/end_km`→odometer, `start/end_rated_range_km`→range, `speed_max`, `outside_temp_avg`, SoC from the first/last
+position), `positions`→`veh_positions` (+ `battery_level`→`veh_battery.soc`), `charging_processes`→`veh_charges`
+(`charge_energy_added/used`; `kind` from `charges.fast_charger_present`), `charges`→`veh_charge_points`, `states`→`veh_states`.
+
+Mirror adapters add their own subsection here (RivianMate is next). Until a provider has an adapter it is
+reported as `planned`.
 
 ## Car control (TeslaMateApi, optional)
 
