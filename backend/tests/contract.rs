@@ -157,7 +157,8 @@ async fn every_route_requires_auth_and_csrf() {
 async fn view_only_blocks_every_mutating_route() {
     let kv = KvStore::memory_only();
     kv.put("security", json!({"view_only": true})).await;
-    let app = app_with(&[], kv);
+    // One request per route exceeds the default burst (120) once the API has that many routes.
+    let app = app_with(&[("APERTURE_RATE_LIMIT", "off")], kv);
     let mut blocked = 0;
     for (m, uri, path) in operations().into_iter().filter(|o| o.2 != "/api/v1/stream") {
         if command_route(&path) || (m == Method::PUT && path == "/api/v1/security") {
@@ -346,4 +347,16 @@ async fn rate_limits() {
         let (s, _) = send(&app, req(&Method::GET, "/api/v1/health", false, None)).await;
         assert_eq!(s, StatusCode::OK);
     }
+}
+
+/// Settings → Vehicle Connectivity without any database: every provider listed, in order.
+#[tokio::test]
+async fn connectivity_lists_every_provider() {
+    let (s, v) = send(&app(&[]), req(&Method::GET, "/api/v1/connectivity", false, None)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let ids: Vec<&str> = v["providers"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["teslamate", "rivianmate", "lucidmate", "bydmate", "xiaomimate"]);
+    assert_eq!(v["providers"][0]["status"], "not_configured");
+    assert_eq!(v["providers"][0]["setup_env"], "DATABASE_URL");
+    assert_eq!(v["providers"][0]["mode"], "direct");
 }

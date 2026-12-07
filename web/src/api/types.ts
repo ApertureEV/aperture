@@ -8,6 +8,11 @@ export type AppSettingsPatch = Schemas['AppSettingsPatch']
 export type InsightSettingsPatch = Schemas['InsightSettingsPatch']
 export type ParkingSettingsPatch = Schemas['ParkingSettingsPatch']
 export type VehicleSettingsPatch = Schemas['VehicleSettingsPatch']
+export type ProviderId = Schemas['ProviderId']
+export type VehicleProfileInput = Schemas['VehicleProfileInput']
+export type GarageSummary = Schemas['GarageSummary']
+export type GarageDriveStats = Schemas['GarageDriveStats']
+export type GarageChargeStats = Schemas['GarageChargeStats']
 export type ChargeCostPatch = Schemas['ChargeCostPatch']
 export type RecalcInput = Schemas['RecalcInput']
 export type GeofenceTariffInput = Schemas['GeofenceTariffInput']
@@ -206,6 +211,14 @@ export interface Car {
   free_supercharging: boolean
   /** estimate from recent charges; null when unknown */
   battery_capacity_kwh: number | null
+  /** which data provider records this car */
+  source: ProviderId
+  /** Aperture-owned nickname (never written to TeslaMate) */
+  nickname: string | null
+  /** Aperture-owned free-text note */
+  note: string | null
+  /** what the UI shows: nickname ?? name ?? "Car {id}" */
+  label: string
 }
 
 /** Departure planner ("Time to go"). */

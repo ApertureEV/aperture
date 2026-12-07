@@ -10,12 +10,14 @@
 mod ai;
 mod cars;
 mod charges;
+mod connectivity;
 pub mod command_doc;
 #[cfg(feature = "car-control")]
 mod commands;
 mod dcfc;
 mod drives;
 mod fleet;
+mod garage;
 mod geofences;
 pub mod guard;
 mod heatmap;
@@ -370,6 +372,10 @@ fn protected_routes(read_only: bool, st: Option<&AppState>) -> OpenApiRouter<App
         .add(routes!(misc::map_config))
         // cars
         .add(routes!(cars::list))
+        .add(routes!(garage::put_profile))
+        .add(routes!(garage::summary))
+        .add(routes!(garage::drive_stats))
+        .add(routes!(garage::charge_stats))
         .add(routes!(cars::state))
         .add(routes!(cars::summary))
         .add(routes!(cars::get_departure))
@@ -455,6 +461,9 @@ fn protected_routes(read_only: bool, st: Option<&AppState>) -> OpenApiRouter<App
         .add(routes!(notify::get_settings))
         .add(routes!(notify::put_settings))
         .add(routes!(notify::test))
+        // vehicle connectivity
+        .add(routes!(connectivity::get))
+        .add(routes!(connectivity::sync_rivianmate))
         // Tesla Fleet
         .add(routes!(fleet::get_settings))
         .add(routes!(fleet::put_settings))
