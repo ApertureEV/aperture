@@ -5,6 +5,7 @@ export type SectionId =
   | 'account'
   | 'general'
   | 'vehicle'
+  | 'connectivity'
   | 'charging'
   | 'dcfc'
   | 'fuel'
@@ -20,7 +21,7 @@ export type SectionId =
 
 /** Icon keys, mapped to Iconoir components in the UI (components/settings/ios.tsx). */
 export type IconName =
-  | 'user' | 'sliders' | 'car' | 'bolt' | 'fuel' | 'gauge' | 'map-pin' | 'sparkles' | 'bell' | 'shield' | 'globe' | 'plug' | 'info' | 'database'
+  | 'user' | 'sliders' | 'car' | 'bolt' | 'fuel' | 'gauge' | 'map-pin' | 'sparkles' | 'bell' | 'shield' | 'globe' | 'plug' | 'info' | 'database' | 'antenna'
 
 export interface SettingDef {
   /** unique within the section; rendered as data-setting="<section>.<id>" */
@@ -86,6 +87,18 @@ export const SECTIONS: SectionDef[] = [
       { id: 'delivery', label: 'Delivery date', keywords: ['warranty', 'start'] },
       { id: 'recalls', label: 'Check recalls', keywords: ['nhtsa', 'safety', 'recall'] },
       { id: 'vin-decode', label: 'Decode VIN with NHTSA', keywords: ['nhtsa', 'vpic', 'vin'], advanced: true },
+    ],
+  },
+  {
+    id: 'connectivity',
+    title: 'Vehicle Connectivity',
+    icon: 'antenna',
+    summary: 'TeslaMate, RivianMate and other data sources',
+    keywords: ['teslamate', 'rivianmate', 'rivian', 'lucid', 'byd', 'xiaomi', 'data source', 'logger', 'mirror', 'provider', 'sync'],
+    rows: [
+      { id: 'teslamate', label: 'TeslaMate', keywords: ['tesla', 'database', 'postgres'] },
+      { id: 'rivianmate', label: 'RivianMate', keywords: ['rivian', 'r1t', 'r1s', 'r2', 'mirror', 'sync'] },
+      { id: 'planned', label: 'Coming later', keywords: ['lucidmate', 'bydmate', 'xiaomimate', 'lucid', 'byd', 'xiaomi'] },
     ],
   },
   {
@@ -276,7 +289,7 @@ export const SECTIONS: SectionDef[] = [
 /** The root list, iOS-style clusters (account is rendered as the profile card on top). */
 export const ROOT_GROUPS: SectionId[][] = [
   ['account'],
-  ['general', 'vehicle', 'charging', 'places'],
+  ['general', 'vehicle', 'connectivity', 'charging', 'places'],
   ['ion', 'notifications'],
   ['privacy', 'remote', 'source', 'tesla'],
   ['about'],

@@ -1523,3 +1523,10 @@ export interface FsdDrive {
   pct: number | null
 }
 export type FsdSummary = Schemas['FsdSummary']
+
+// ---- Vehicle connectivity (docs/API.md "Vehicle connectivity")
+export type Connectivity = Schemas['Connectivity']
+export type ConnectivityProvider = Schemas['ConnectivityProvider']
+export type ConnectedVehicle = Schemas['ConnectedVehicle']
+// ProviderId is exported at the top (shared with vehicle profiles, #71).
+export type ProviderStatus = Schemas['ProviderStatus']
