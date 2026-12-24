@@ -49,7 +49,7 @@ zeroize = "1.9.2"
 # API contract and input validation (docs/openapi.json is generated from these annotations).
 utoipa = { version = "6.0.0", features = ["axum_extras", "chrono", "preserve_order", "preserve_path_order"] }
 utoipa-axum = "0.3.0"
-garde = { version = "0.22.1", default-features = false, features = ["derive"] }
+garde = { version = "0.23.0", default-features = false, features = ["derive"] }
 # Per-client rate limiting (governor GCRA).
 tower_governor = { version = "0.8.0", default-features = false, features = ["axum"] }
 governor = { version = "0.10.4", default-features = false, features = ["std", "dashmap", "quanta"] }
